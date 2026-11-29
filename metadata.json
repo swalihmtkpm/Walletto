@@ -1,0 +1,6 @@
+{
+  "name": "Wallettoᵐᵗ",
+  "description": "YOUR MONEY. YOUR CONTROL. Advanced offline-first personal finance manager with custom income folders, pending earnings, partial payments, wallets, savings goals, lending, borrowing, budgets, analytics, and backup/export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

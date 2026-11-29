@@ -1,0 +1,58 @@
+<resources>
+    <string name="app_name">Wallettoᵐᵗ</string>
+    <string name="app_tagline">YOUR MONEY. YOUR CONTROL.</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_transactions">Transactions</string>
+    <string name="nav_savings">Savings</string>
+    <string name="nav_debts">Debts</string>
+    <string name="nav_profile">Profile</string>
+
+    <!-- Quick Actions -->
+    <string name="quick_add_title">Quick Add</string>
+    <string name="action_add_income">Add Income</string>
+    <string name="action_add_expense">Add Expense</string>
+    <string name="action_transfer_money">Transfer Money</string>
+    <string name="action_add_lending">Add Lending</string>
+    <string name="action_add_borrowing">Add Borrowing</string>
+    <string name="action_add_savings">Savings Contribution</string>
+
+    <!-- Dashboard -->
+    <string name="available_wallet_balance">Available Wallet Balance</string>
+    <string name="net_worth">Net Worth</string>
+    <string name="total_income_received">Income Received</string>
+    <string name="total_expenses">Total Expenses</string>
+    <string name="total_savings">Total Savings</string>
+    <string name="pending_earnings">Pending Earnings</string>
+    <string name="money_lent">Money Lent</string>
+    <string name="money_borrowed">Money Borrowed</string>
+    <string name="outstanding_receivables">Receivables</string>
+    <string name="outstanding_liabilities">Liabilities</string>
+
+    <!-- Filters -->
+    <string name="filter_today">Today</string>
+    <string name="filter_week">This Week</string>
+    <string name="filter_month">This Month</string>
+    <string name="filter_year">This Year</string>
+    <string name="filter_custom">Custom</string>
+
+    <!-- Common -->
+    <string name="save">Save</string>
+    <string name="cancel">Cancel</string>
+    <string name="delete">Delete</string>
+    <string name="edit">Edit</string>
+    <string name="confirm">Confirm</string>
+    <string name="search">Search</string>
+    <string name="view_all">View All</string>
+
+    <!-- Security -->
+    <string name="security_unlock_title">Unlock Wallettoᵐᵗ</string>
+    <string name="security_enter_pin">Enter your PIN to continue</string>
+    <string name="security_use_biometric">Use Biometrics</string>
+    <string name="security_wrong_pin">Incorrect PIN. Try again.</string>
+
+    <!-- Notifications -->
+    <string name="notification_channel_finance">Financial Alerts &amp; Reminders</string>
+    <string name="notification_channel_finance_desc">Due dates, pending earnings, debt repayments, and budget alerts</string>
+</resources>
