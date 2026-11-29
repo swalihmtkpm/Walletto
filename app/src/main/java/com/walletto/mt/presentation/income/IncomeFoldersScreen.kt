@@ -63,6 +63,7 @@ import com.walletto.mt.core.design.SubScreenTopBar
 import com.walletto.mt.core.design.WallettoCard
 import com.walletto.mt.core.design.WallettoColors
 import com.walletto.mt.core.design.WallettoThemeTokens
+import com.walletto.mt.core.localization.LocalAppStrings
 import com.walletto.mt.presentation.WallettoUiState
 
 @Composable
@@ -78,6 +79,7 @@ fun IncomeFoldersScreen(
     var showCreateDialog by remember { mutableStateOf(false) }
     var deletingFolder by remember { mutableStateOf<IncomeFolderEntity?>(null) }
 
+    val s = LocalAppStrings.current
     val hidden = state.preferences.hideBalances
     val summaries = state.snapshot.folderSummaries
     val totalEarnedAll = summaries.sumOf { it.totalEarningsPaise }
@@ -90,8 +92,8 @@ fun IncomeFoldersScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         SubScreenTopBar(
-            title = "Income Folders",
-            subtitle = "Unlimited custom income streams & pending tracking",
+            title = s.incomeFolders,
+            subtitle = s.incomeFoldersSubtitle,
             onBack = onBack,
             actions = {
                 IconButton(
@@ -110,19 +112,19 @@ fun IncomeFoldersScreen(
         ) {
             item {
                 WallettoCard {
-                    Text("ALL INCOME FOLDERS SUMMARY", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                    Text(s.allIncomeFoldersSummary, style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
                     Spacer(Modifier.height(10.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Column {
-                            Text("Total Earnings", style = MaterialTheme.typography.bodySmall, color = WallettoThemeTokens.colors.secondaryText)
+                            Text(s.totalEarnings, style = MaterialTheme.typography.bodySmall, color = WallettoThemeTokens.colors.secondaryText)
                             AmountText(totalEarnedAll, hidden = hidden, fontSize = 15.sp)
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("Received", style = MaterialTheme.typography.bodySmall, color = WallettoThemeTokens.colors.secondaryText)
+                            Text(s.received, style = MaterialTheme.typography.bodySmall, color = WallettoThemeTokens.colors.secondaryText)
                             AmountText(totalReceivedAll, hidden = hidden, color = WallettoColors.PositiveGreen, fontSize = 15.sp)
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("Pending", style = MaterialTheme.typography.bodySmall, color = WallettoThemeTokens.colors.secondaryText)
+                            Text(s.pending, style = MaterialTheme.typography.bodySmall, color = WallettoThemeTokens.colors.secondaryText)
                             AmountText(totalPendingAll, hidden = hidden, color = WallettoColors.WarningAmber, fontSize = 15.sp)
                         }
                     }

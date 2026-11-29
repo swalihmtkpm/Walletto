@@ -1,4 +1,4 @@
-name: Build Wallettoᵐᵗ Windows Installer (.exe & .msi)
+name: Build Walletto Windows Installer (.exe & .msi)
 
 on:
   workflow_dispatch:
@@ -35,8 +35,8 @@ jobs:
       - name: Upload Windows Installer Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Walletto-mt-Windows-Installers
+          name: Walletto-Windows-Installers
           path: |
             desktop-windows/src-tauri/target/release/bundle/nsis/*.exe
             desktop-windows/src-tauri/target/release/bundle/msi/*.msi
-          if-no-files-found: warn
+          if-no-files-found: error

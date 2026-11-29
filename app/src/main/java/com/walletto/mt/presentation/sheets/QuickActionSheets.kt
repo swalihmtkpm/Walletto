@@ -65,6 +65,7 @@ import com.walletto.mt.core.database.PaymentMethod
 import com.walletto.mt.core.design.DatePickerFieldButton
 import com.walletto.mt.core.design.WallettoColors
 import com.walletto.mt.core.design.WallettoThemeTokens
+import com.walletto.mt.core.localization.LocalAppStrings
 import com.walletto.mt.core.utils.CurrencyFormatter
 import com.walletto.mt.presentation.WallettoUiState
 
@@ -78,6 +79,7 @@ fun QuickAddMenuSheet(
     onDismiss: () -> Unit,
     onSelectAction: (QuickAddAction) -> Unit
 ) {
+    val s = LocalAppStrings.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -91,24 +93,24 @@ fun QuickAddMenuSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "Quick Add",
+                text = s.quickAdd,
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = "Record any financial activity accurately",
+                text = s.quickAddSubtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = WallettoThemeTokens.colors.secondaryText
             )
             Spacer(Modifier.height(4.dp))
 
             val items = listOf(
-                Triple(QuickAddAction.ADD_INCOME, "Add Income", "Received, pending, or partial earning") to Pair(Icons.Filled.ArrowDownward, WallettoColors.PrimaryGreen),
-                Triple(QuickAddAction.ADD_EXPENSE, "Add Expense", "Track spending with category & receipt") to Pair(Icons.Filled.ArrowUpward, WallettoColors.NegativeRed),
-                Triple(QuickAddAction.TRANSFER_MONEY, "Transfer Money", "Internal transfer between your wallets") to Pair(Icons.Filled.SwapHoriz, WallettoColors.TransferBlue),
-                Triple(QuickAddAction.ADD_LENDING, "Add Lending", "Record money you lent to someone") to Pair(Icons.Filled.CallMade, WallettoColors.WarningAmber),
-                Triple(QuickAddAction.ADD_BORROWING, "Add Borrowing", "Record money borrowed as a liability") to Pair(Icons.Filled.CallReceived, Color(0xFFAB47BC)),
-                Triple(QuickAddAction.ADD_SAVINGS_CONTRIBUTION, "Add Savings Contribution", "Internal transfer from wallet to goal") to Pair(Icons.Filled.Savings, WallettoColors.InfoTeal)
+                Triple(QuickAddAction.ADD_INCOME, s.addIncome, s.addIncomeSub) to Pair(Icons.Filled.ArrowDownward, WallettoColors.PrimaryGreen),
+                Triple(QuickAddAction.ADD_EXPENSE, s.addExpense, s.addExpenseSub) to Pair(Icons.Filled.ArrowUpward, WallettoColors.NegativeRed),
+                Triple(QuickAddAction.TRANSFER_MONEY, s.transferMoney, s.transferMoneySub) to Pair(Icons.Filled.SwapHoriz, WallettoColors.TransferBlue),
+                Triple(QuickAddAction.ADD_LENDING, s.addLending, s.addLendingSub) to Pair(Icons.Filled.CallMade, WallettoColors.WarningAmber),
+                Triple(QuickAddAction.ADD_BORROWING, s.addBorrowing, s.addBorrowingSub) to Pair(Icons.Filled.CallReceived, Color(0xFFAB47BC)),
+                Triple(QuickAddAction.ADD_SAVINGS_CONTRIBUTION, s.addSavingsContribution, s.addSavingsContributionSub) to Pair(Icons.Filled.Savings, WallettoColors.InfoTeal)
             )
 
             items.forEach { (meta, visual) ->

@@ -59,6 +59,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,8 +70,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -85,6 +88,9 @@ import com.walletto.mt.core.design.WallettoColors
 import com.walletto.mt.core.design.WallettoLogoMark
 import com.walletto.mt.core.design.WallettoTheme
 import com.walletto.mt.core.design.WallettoThemeTokens
+import com.walletto.mt.core.localization.LocalAppStrings
+import com.walletto.mt.core.localization.isRtlLanguage
+import com.walletto.mt.core.localization.stringsForLanguage
 import com.walletto.mt.core.security.AuthMode
 import com.walletto.mt.presentation.PinLockScreen
 import com.walletto.mt.presentation.SplashScreen
@@ -155,28 +161,41 @@ fun WallettoApp(viewModel: WallettoViewModel) {
     val showGuestMigration by viewModel.showGuestMigrationPrompt.collectAsStateWithLifecycle()
 
     var showSplash by remember { mutableStateOf(true) }
+    val appStrings = remember(state.preferences.languageCode) {
+        stringsForLanguage(state.preferences.languageCode)
+    }
+    val layoutDirection = if (isRtlLanguage(state.preferences.languageCode)) {
+        LayoutDirection.Rtl
+    } else {
+        LayoutDirection.Ltr
+    }
 
-    WallettoTheme(darkTheme = state.preferences.isDarkMode) {
-        if (showSplash) {
-            SplashScreen(onFinished = { showSplash = false })
-        } else if (state.preferences.authMode == AuthMode.UNDECIDED && !state.isLoading) {
-            AuthWelcomeScreen(
-                onGoogleSignInSuccess = viewModel::onGoogleSignInSuccess,
-                onContinueAsGuest = viewModel::continueAsGuest
-            )
-        } else if (state.preferences.pinEnabled && !isUnlocked) {
-            PinLockScreen(
-                biometricEnabled = state.preferences.biometricEnabled,
-                onVerifyPin = { viewModel.unlockWithPin(it) },
-                onBiometricUnlocked = { viewModel.markUnlocked() }
-            )
-        } else {
-            WallettoMainShell(
-                viewModel = viewModel,
-                state = state,
-                backupPreview = backupPreview,
-                showGuestMigration = showGuestMigration
-            )
+    CompositionLocalProvider(
+        LocalAppStrings provides appStrings,
+        LocalLayoutDirection provides layoutDirection
+    ) {
+        WallettoTheme(darkTheme = state.preferences.isDarkMode) {
+            if (showSplash) {
+                SplashScreen(onFinished = { showSplash = false })
+            } else if (state.preferences.authMode == AuthMode.UNDECIDED && !state.isLoading) {
+                AuthWelcomeScreen(
+                    onGoogleSignInSuccess = viewModel::onGoogleSignInSuccess,
+                    onContinueAsGuest = viewModel::continueAsGuest
+                )
+            } else if (state.preferences.pinEnabled && !isUnlocked) {
+                PinLockScreen(
+                    biometricEnabled = state.preferences.biometricEnabled,
+                    onVerifyPin = { viewModel.unlockWithPin(it) },
+                    onBiometricUnlocked = { viewModel.markUnlocked() }
+                )
+            } else {
+                WallettoMainShell(
+                    viewModel = viewModel,
+                    state = state,
+                    backupPreview = backupPreview,
+                    showGuestMigration = showGuestMigration
+                )
+            }
         }
     }
 }
@@ -202,35 +221,36 @@ private fun WallettoMainShell(
         }
     }
 
-    val bottomTabs = remember {
+    val s = LocalAppStrings.current
+    val bottomTabs = remember(s) {
         listOf(
-            BottomNavTab(Routes.HOME, "Home", Icons.Filled.Home, Icons.Outlined.Home),
-            BottomNavTab(Routes.TRANSACTIONS, "History", Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong),
-            BottomNavTab(Routes.SAVINGS, "Savings", Icons.Filled.Savings, Icons.Outlined.Savings),
-            BottomNavTab(Routes.DEBTS, "Debts", Icons.Filled.AccountBalance, Icons.Outlined.AccountBalance),
-            BottomNavTab(Routes.PROFILE, "Profile", Icons.Filled.Person, Icons.Outlined.Person)
+            BottomNavTab(Routes.HOME, s.navHome, Icons.Filled.Home, Icons.Outlined.Home),
+            BottomNavTab(Routes.TRANSACTIONS, s.navHistory, Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong),
+            BottomNavTab(Routes.SAVINGS, s.navSavings, Icons.Filled.Savings, Icons.Outlined.Savings),
+            BottomNavTab(Routes.DEBTS, s.navDebts, Icons.Filled.AccountBalance, Icons.Outlined.AccountBalance),
+            BottomNavTab(Routes.PROFILE, s.navProfile, Icons.Filled.Person, Icons.Outlined.Person)
         )
     }
 
     // 12-item Permanent Left Navigation Sidebar for Desktop / Expanded Screens (>= 840dp)
-    val desktopSidebarItems = remember {
+    val desktopSidebarItems = remember(s) {
         listOf(
-            DesktopSidebarItem("dashboard", Routes.HOME, "Dashboard", Icons.Filled.Home),
-            DesktopSidebarItem("transactions", Routes.TRANSACTIONS, "Transactions", Icons.Filled.ReceiptLong),
-            DesktopSidebarItem("cash_sources", Routes.CASH_SOURCES, "Cash Sources", Icons.Filled.WorkOutline),
-            DesktopSidebarItem("income", Routes.INCOME_FOLDERS, "Income", Icons.Filled.FolderSpecial),
-            DesktopSidebarItem("expenses", Routes.EXPENSES, "Expenses", Icons.Filled.ShoppingBag),
-            DesktopSidebarItem("savings", Routes.SAVINGS, "Savings", Icons.Filled.Savings),
-            DesktopSidebarItem("debts", Routes.DEBTS, "Debts", Icons.Filled.AccountBalance),
-            DesktopSidebarItem("budgets", Routes.BUDGETS, "Budgets", Icons.Filled.PieChart),
-            DesktopSidebarItem("analytics", Routes.ANALYTICS, "Analytics", Icons.Filled.Analytics),
-            DesktopSidebarItem("calendar", Routes.CALENDAR, "Calendar", Icons.Filled.CalendarMonth),
-            DesktopSidebarItem("profile", Routes.PROFILE, "Profile", Icons.Filled.Person),
-            DesktopSidebarItem("settings", Routes.PROFILE, "Settings", Icons.Filled.Settings)
+            DesktopSidebarItem("dashboard", Routes.HOME, s.navDashboard, Icons.Filled.Home),
+            DesktopSidebarItem("transactions", Routes.TRANSACTIONS, s.navTransactions, Icons.Filled.ReceiptLong),
+            DesktopSidebarItem("cash_sources", Routes.CASH_SOURCES, s.navCashSources, Icons.Filled.WorkOutline),
+            DesktopSidebarItem("income", Routes.INCOME_FOLDERS, s.navIncome, Icons.Filled.FolderSpecial),
+            DesktopSidebarItem("expenses", Routes.EXPENSES, s.navExpenses, Icons.Filled.ShoppingBag),
+            DesktopSidebarItem("savings", Routes.SAVINGS, s.navSavings, Icons.Filled.Savings),
+            DesktopSidebarItem("debts", Routes.DEBTS, s.navDebts, Icons.Filled.AccountBalance),
+            DesktopSidebarItem("budgets", Routes.BUDGETS, s.navBudgets, Icons.Filled.PieChart),
+            DesktopSidebarItem("analytics", Routes.ANALYTICS, s.navAnalytics, Icons.Filled.Analytics),
+            DesktopSidebarItem("calendar", Routes.CALENDAR, s.navCalendar, Icons.Filled.CalendarMonth),
+            DesktopSidebarItem("profile", Routes.PROFILE, s.navProfile, Icons.Filled.Person),
+            DesktopSidebarItem("settings", Routes.PROFILE, s.navSettings, Icons.Filled.Settings)
         )
     }
 
-    val topLevelRoutes = remember { bottomTabs.map { it.route }.toSet() }
+    val topLevelRoutes = remember(bottomTabs) { bottomTabs.map { it.route }.toSet() }
     val isTopLevel = currentRoute in topLevelRoutes
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -332,18 +352,16 @@ private fun WallettoMainShell(
     if (showGuestMigration) {
         AlertDialog(
             onDismissRequest = viewModel::dismissGuestMigrationPrompt,
-            title = { Text("Import Local Guest Data?") },
-            text = {
-                Text("We found financial records saved in Guest mode on this device. Would you like to move them into your Google account and sync them across devices?")
-            },
+            title = { Text(s.importGuestDataTitle) },
+            text = { Text(s.importGuestDataBody) },
             confirmButton = {
                 Button(
                     onClick = viewModel::migrateGuestDataToCurrentAccount,
                     colors = ButtonDefaults.buttonColors(containerColor = WallettoColors.PrimaryGreen)
-                ) { Text("Move to Google Account") }
+                ) { Text(s.moveToGoogleAccount) }
             },
             dismissButton = {
-                TextButton(onClick = viewModel::dismissGuestMigrationPrompt) { Text("Keep Separate") }
+                TextButton(onClick = viewModel::dismissGuestMigrationPrompt) { Text(s.keepSeparate) }
             }
         )
     }
@@ -417,7 +435,7 @@ private fun DesktopNavigationSidebar(
                 Spacer(Modifier.width(10.dp))
                 Column {
                     Text("Wallettoᵐᵗ", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text("Desktop Workspace", style = MaterialTheme.typography.labelSmall, color = WallettoColors.PrimaryGreenBright)
+                    Text(LocalAppStrings.current.desktopWorkspace, style = MaterialTheme.typography.labelSmall, color = WallettoColors.PrimaryGreenBright)
                 }
             }
             Spacer(Modifier.height(8.dp))

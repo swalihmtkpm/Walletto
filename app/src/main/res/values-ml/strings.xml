@@ -1,0 +1,58 @@
+<resources>
+    <string name="app_name">Wallettoᵐᵗ</string>
+    <string name="app_tagline">നിങ്ങളുടെ പണം. നിങ്ങളുടെ നിയന്ത്രണം.</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">ഹോം</string>
+    <string name="nav_transactions">ഇടപാടുകൾ</string>
+    <string name="nav_savings">സമ്പാദ്യം</string>
+    <string name="nav_debts">കടങ്ങൾ</string>
+    <string name="nav_profile">പ്രൊഫൈൽ</string>
+
+    <!-- Quick Actions -->
+    <string name="quick_add_title">വേഗത്തിൽ ചേർക്കുക</string>
+    <string name="action_add_income">വരുമാനം ചേർക്കുക</string>
+    <string name="action_add_expense">ചെലവ് ചേർക്കുക</string>
+    <string name="action_transfer_money">പണം കൈമാറുക</string>
+    <string name="action_add_lending">കടം നൽകിയത് ചേർക്കുക</string>
+    <string name="action_add_borrowing">കടം വാങ്ങിയത് ചേർക്കുക</string>
+    <string name="action_add_savings">സമ്പാദ്യത്തിലേക്ക് ചേർക്കുക</string>
+
+    <!-- Dashboard -->
+    <string name="available_wallet_balance">ലഭ്യമായ വാലറ്റ് ബാലൻസ്</string>
+    <string name="net_worth">ആകെ ആസ്തി</string>
+    <string name="total_income_received">ലഭിച്ച വരുമാനം</string>
+    <string name="total_expenses">ആകെ ചെലവ്</string>
+    <string name="total_savings">ആകെ സമ്പാദ്യം</string>
+    <string name="pending_earnings">ലഭിക്കാനുള്ള വരുമാനം</string>
+    <string name="money_lent">കടം നൽകിയത്</string>
+    <string name="money_borrowed">കടം വാങ്ങിയത്</string>
+    <string name="outstanding_receivables">തിരികെ ലഭിക്കാനുള്ളത്</string>
+    <string name="outstanding_liabilities">തിരികെ നൽകാനുള്ളത്</string>
+
+    <!-- Filters -->
+    <string name="filter_today">ഇന്ന്</string>
+    <string name="filter_week">ഈ ആഴ്ച</string>
+    <string name="filter_month">ഈ മാസം</string>
+    <string name="filter_year">ഈ വർഷം</string>
+    <string name="filter_custom">ഇഷ്ടാനുസൃതം</string>
+
+    <!-- Common -->
+    <string name="save">സേവ് ചെയ്യുക</string>
+    <string name="cancel">റദ്ദാക്കുക</string>
+    <string name="delete">ഇല്ലാതാക്കുക</string>
+    <string name="edit">തിരുത്തുക</string>
+    <string name="confirm">സ്ഥിരീകരിക്കുക</string>
+    <string name="search">തിരയുക</string>
+    <string name="view_all">എല്ലാം കാണുക</string>
+
+    <!-- Security -->
+    <string name="security_unlock_title">Wallettoᵐᵗ അൺലോക്ക് ചെയ്യുക</string>
+    <string name="security_enter_pin">തുടരാൻ PIN നൽകുക</string>
+    <string name="security_use_biometric">ബയോമെട്രിക് ഉപയോഗിക്കുക</string>
+    <string name="security_wrong_pin">തെറ്റായ PIN. വീണ്ടും ശ്രമിക്കുക.</string>
+
+    <!-- Notifications -->
+    <string name="notification_channel_finance">സാമ്പത്തിക മുന്നറിയിപ്പുകൾ</string>
+    <string name="notification_channel_finance_desc">പേയ്‌മെന്റ് തീയതികൾ, ലഭിക്കാനുള്ള വരുമാനം, കടങ്ങൾ, ബജറ്റ് മുന്നറിയിപ്പുകൾ</string>
+</resources>

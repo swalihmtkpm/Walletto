@@ -92,6 +92,7 @@ import com.walletto.mt.core.design.WallettoCard
 import com.walletto.mt.core.design.WallettoColors
 import com.walletto.mt.core.design.WallettoLogoMark
 import com.walletto.mt.core.design.WallettoThemeTokens
+import com.walletto.mt.core.localization.LocalAppStrings
 import com.walletto.mt.core.security.SecurityManager
 import com.walletto.mt.core.utils.DateUtils
 import com.walletto.mt.data.export.BackupPreview
@@ -138,6 +139,7 @@ fun ProfileAndSettingsScreen(
     onNavigateToCalendar: () -> Unit
 ) {
     val context = LocalContext.current
+    val s = LocalAppStrings.current
     val scope = rememberCoroutineScope()
     val prefs = state.preferences
     val sync = state.syncState
@@ -255,7 +257,7 @@ fun ProfileAndSettingsScreen(
                             }
                         }
                         Text(
-                            text = if (prefs.isGoogleSignedIn) prefs.userEmail.ifBlank { "Google Account" } else "Guest Mode (Local Device Only)",
+                            text = if (prefs.isGoogleSignedIn) prefs.userEmail.ifBlank { s.googleAccount } else s.guestModeLocalOnly,
                             style = MaterialTheme.typography.bodySmall,
                             color = WallettoColors.PrimaryGreenBright
                         )
@@ -268,7 +270,7 @@ fun ProfileAndSettingsScreen(
                             )
                             if (prefs.accountCreatedAtMillis > 0L) {
                                 Text(
-                                    text = "Account Created: ${DateUtils.formatDate(prefs.accountCreatedAtMillis)}",
+                                    text = "${s.accountCreatedPrefix} ${DateUtils.formatDate(prefs.accountCreatedAtMillis)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = WallettoThemeTokens.colors.secondaryText
                                 )
@@ -293,9 +295,9 @@ fun ProfileAndSettingsScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth().testTag("sign_out_btn")
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Sign Out", tint = WallettoColors.NegativeRed, modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = s.signOut, tint = WallettoColors.NegativeRed, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Sign Out (Keeps Local Data Safe)", color = WallettoColors.NegativeRed)
+                        Text(s.signOutKeepLocal, color = WallettoColors.NegativeRed)
                     }
                 } else {
                     Button(
@@ -314,9 +316,9 @@ fun ProfileAndSettingsScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth().testTag("profile_google_sign_in_btn")
                     ) {
-                        Icon(Icons.Filled.VerifiedUser, contentDescription = "Sign in with Google", modifier = Modifier.size(18.dp))
+                        Icon(Icons.Filled.VerifiedUser, contentDescription = s.signInWithGoogle, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Sign in with Google for Cloud Sync")
+                        Text(s.signInGoogleForSync)
                     }
                 }
             }
@@ -330,9 +332,9 @@ fun ProfileAndSettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("OFFLINE-FIRST CLOUD SYNC", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                    Text(s.offlineFirstCloudSync, style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
                     val onlineColor = if (sync.isOnline) WallettoColors.PositiveGreen else WallettoColors.WarningAmber
-                    StatusBadge(if (sync.isOnline) "ONLINE" else "OFFLINE", onlineColor)
+                    StatusBadge(if (sync.isOnline) s.online.uppercase() else s.offline.uppercase(), onlineColor)
                 }
                 Spacer(Modifier.height(10.dp))
 
@@ -344,7 +346,7 @@ fun ProfileAndSettingsScreen(
                     }
                     Icon(
                         syncIcon,
-                        contentDescription = "Cloud Sync",
+                        contentDescription = s.offlineFirstCloudSync,
                         tint = if (sync.isOnline && prefs.isGoogleSignedIn) WallettoColors.PrimaryGreenBright else WallettoThemeTokens.colors.secondaryText,
                         modifier = Modifier.size(28.dp)
                     )
@@ -352,20 +354,20 @@ fun ProfileAndSettingsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (prefs.isGoogleSignedIn) {
-                                if (sync.isSyncing) "Synchronizing with private cloud..."
-                                else if (sync.lastSyncMillis > 0L) "Last Sync: ${DateUtils.formatDate(sync.lastSyncMillis)}"
-                                else "Not synced yet"
+                                if (sync.isSyncing) s.syncingWithCloud
+                                else if (sync.lastSyncMillis > 0L) "${s.lastSyncPrefix} ${DateUtils.formatDate(sync.lastSyncMillis)}"
+                                else s.notSyncedYet
                             } else {
-                                "Local-Only Guest Storage"
+                                s.localOnlyGuestStorage
                             },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
                             text = if (prefs.isGoogleSignedIn) {
-                                "Pending Queue: ${sync.pendingCount} item(s) • Works 100% offline"
+                                "${s.pendingQueuePrefix} ${sync.pendingCount} ${s.worksOfflineSuffix}"
                             } else {
-                                "Sign in with Google above to sync across Android & Windows."
+                                s.signInToSyncDevices
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = WallettoThemeTokens.colors.secondaryText
@@ -407,9 +409,9 @@ fun ProfileAndSettingsScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth().testTag("manual_sync_now_btn")
                     ) {
-                        Icon(Icons.Filled.Sync, contentDescription = "Sync Now", modifier = Modifier.size(18.dp))
+                        Icon(Icons.Filled.Sync, contentDescription = s.syncNow, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(if (sync.lastError != null) "Retry Sync Now" else "Sync Now")
+                        Text(if (sync.lastError != null) s.retrySyncNow else s.syncNow)
                     }
                 }
             }
@@ -418,36 +420,36 @@ fun ProfileAndSettingsScreen(
         // Financial Modules Hub
         item {
             WallettoCard {
-                Text("FINANCIAL MODULES", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                Text(s.financialModules, style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
                 Spacer(Modifier.height(8.dp))
-                ModuleLinkRow("Cash Sources", "${state.cashSources.size} custom sources", Icons.Filled.WorkOutline, onNavigateToCashSources)
-                ModuleLinkRow("Wallets & Internal Transfers", "${state.wallets.size} wallets", Icons.Filled.AccountBalanceWallet, onNavigateToWallets)
-                ModuleLinkRow("Income Folders & Pending", "${state.incomeFolders.size} folders", Icons.Filled.FolderSpecial, onNavigateToIncomeFolders)
-                ModuleLinkRow("Expenses & Categories", "${state.expenseCategories.size} categories", Icons.Filled.ReceiptLong, onNavigateToExpenses)
-                ModuleLinkRow("Budgets & Alerts", "${state.snapshot.budgetSummaries.size} active", Icons.Filled.PieChart, onNavigateToBudgets)
-                ModuleLinkRow("Financial Analytics", "Charts & cash flow", Icons.Filled.Analytics, onNavigateToAnalytics)
-                ModuleLinkRow("Expected Payment Calendar", "Upcoming, pending & overdue dates", Icons.Filled.CalendarMonth, onNavigateToCalendar)
+                ModuleLinkRow(s.navCashSources, "${state.cashSources.size} ${s.sourcesBadgeSuffix.lowercase()}", Icons.Filled.WorkOutline, onNavigateToCashSources)
+                ModuleLinkRow(s.walletsAndTransfers, "${state.wallets.size} ${s.walletsCountSuffix}", Icons.Filled.AccountBalanceWallet, onNavigateToWallets)
+                ModuleLinkRow(s.incomeFoldersAndPending, "${state.incomeFolders.size}", Icons.Filled.FolderSpecial, onNavigateToIncomeFolders)
+                ModuleLinkRow(s.expensesAndCategories, "${state.expenseCategories.size}", Icons.Filled.ReceiptLong, onNavigateToExpenses)
+                ModuleLinkRow(s.budgetsAndAlerts, "${state.snapshot.budgetSummaries.size}", Icons.Filled.PieChart, onNavigateToBudgets)
+                ModuleLinkRow(s.financialAnalytics, s.analyticsSubtitle, Icons.Filled.Analytics, onNavigateToAnalytics)
+                ModuleLinkRow(s.expectedPaymentCalendar, s.calendarSubtitle, Icons.Filled.CalendarMonth, onNavigateToCalendar)
             }
         }
 
         // Appearance & Privacy
         item {
             WallettoCard {
-                Text("APPEARANCE & PRIVACY", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                Text(s.appearanceAndPrivacy, style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
                 Spacer(Modifier.height(8.dp))
-                SettingToggleRow("Dark Emerald Theme", "Default luxury dark emerald palette", prefs.isDarkMode, onToggleDarkMode, "toggle_dark_mode")
-                SettingToggleRow("Hide Balances", "Mask all rupee amounts across screens", prefs.hideBalances, onToggleHideBalances, "toggle_hide_balances_pref")
+                SettingToggleRow(s.darkEmeraldTheme, s.darkEmeraldThemeSub, prefs.isDarkMode, onToggleDarkMode, "toggle_dark_mode")
+                SettingToggleRow(s.hideBalances, s.hideBalancesSub, prefs.hideBalances, onToggleHideBalances, "toggle_hide_balances_pref")
             }
         }
 
         // Security & Lock
         item {
             WallettoCard {
-                Text("SECURITY & ACCESS", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                Text(s.securityAndAccess, style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
                 Spacer(Modifier.height(8.dp))
                 SettingToggleRow(
-                    title = "PIN Lock (PBKDF2 Hashed)",
-                    subtitle = if (prefs.pinEnabled) "Active — 4-digit PIN required" else "Protect your financial data locally",
+                    title = s.pinLockTitle,
+                    subtitle = if (prefs.pinEnabled) s.pinLockActiveSub else s.pinLockInactiveSub,
                     checked = prefs.pinEnabled,
                     onCheckedChange = { enable ->
                         if (enable) showPinSetupDialog = true else onDisablePin()
@@ -456,15 +458,15 @@ fun ProfileAndSettingsScreen(
                 )
                 if (prefs.pinEnabled) {
                     SettingToggleRow(
-                        title = "Biometric / Fingerprint Unlock",
-                        subtitle = if (biometricSupported) "Use device fingerprint or face unlock" else "No biometric hardware enrolled",
+                        title = s.biometricUnlockTitle,
+                        subtitle = if (biometricSupported) s.biometricAvailableSub else s.biometricUnavailableSub,
                         checked = prefs.biometricEnabled && biometricSupported,
                         onCheckedChange = { if (biometricSupported) onToggleBiometric(it) },
                         testTag = "toggle_biometric"
                     )
                     SettingToggleRow(
-                        title = "Auto-Lock on Background",
-                        subtitle = "Require PIN/Biometrics when returning to app",
+                        title = s.autoLockTitle,
+                        subtitle = s.autoLockSub,
                         checked = prefs.autoLockEnabled,
                         onCheckedChange = onToggleAutoLock,
                         testTag = "toggle_auto_lock"
@@ -476,10 +478,10 @@ fun ProfileAndSettingsScreen(
         // Export Reports (PDF / XLSX / CSV)
         item {
             WallettoCard {
-                Text("EXPORT FINANCIAL REPORTS", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                Text(s.exportFinancialReports, style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Export accurate financial statements as PDF, Excel (.xlsx), or CSV via Android Storage Access Framework.",
+                    s.exportReportsDesc,
                     style = MaterialTheme.typography.bodySmall,
                     color = WallettoThemeTokens.colors.secondaryText
                 )
@@ -490,9 +492,9 @@ fun ProfileAndSettingsScreen(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().testTag("open_export_reports_btn")
                 ) {
-                    Icon(Icons.Filled.FileDownload, contentDescription = "Export")
+                    Icon(Icons.Filled.FileDownload, contentDescription = s.exportStatementReport)
                     Spacer(Modifier.width(8.dp))
-                    Text("Export Statement / Report")
+                    Text(s.exportStatementReport)
                 }
             }
         }
@@ -500,16 +502,16 @@ fun ProfileAndSettingsScreen(
         // Offline Backup & Restore (SAF)
         item {
             WallettoCard {
-                Text("OFFLINE BACKUP & RESTORE", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                Text(s.offlineBackupAndRestore, style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
                 Spacer(Modifier.height(6.dp))
                 val lastBackupText = if (prefs.lastBackupMillis > 0L) {
-                    "Last backup: ${DateUtils.formatDate(prefs.lastBackupMillis)}"
-                } else "No backup created yet"
+                    "${s.lastBackupPrefix} ${DateUtils.formatDate(prefs.lastBackupMillis)}"
+                } else s.noBackupYet
                 Text(lastBackupText, style = MaterialTheme.typography.bodySmall, color = WallettoThemeTokens.colors.secondaryText)
                 Spacer(Modifier.height(6.dp))
                 SettingToggleRow(
-                    title = "Backup Reminders",
-                    subtitle = "Remind me every 14 days to save a local JSON backup",
+                    title = s.backupReminders,
+                    subtitle = s.backupRemindersSub,
                     checked = prefs.backupRemindersEnabled,
                     onCheckedChange = onToggleBackupReminders,
                     testTag = "toggle_backup_reminders"
@@ -522,18 +524,18 @@ fun ProfileAndSettingsScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f).testTag("backup_data_btn")
                     ) {
-                        Icon(Icons.Filled.Backup, contentDescription = "Backup")
+                        Icon(Icons.Filled.Backup, contentDescription = s.backup)
                         Spacer(Modifier.width(6.dp))
-                        Text("Backup")
+                        Text(s.backup)
                     }
                     OutlinedButton(
                         onClick = { restoreOpenLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f).testTag("restore_data_btn")
                     ) {
-                        Icon(Icons.Filled.Restore, contentDescription = "Restore")
+                        Icon(Icons.Filled.Restore, contentDescription = s.restore)
                         Spacer(Modifier.width(6.dp))
-                        Text("Restore")
+                        Text(s.restore)
                     }
                 }
             }
@@ -543,39 +545,47 @@ fun ProfileAndSettingsScreen(
         item {
             WallettoCard {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("SMART NOTIFICATIONS", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                    Text(s.smartNotifications, style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         TextButton(onClick = { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
-                            Text("Allow Permission", color = WallettoColors.PrimaryGreen)
+                            Text(s.allowPermission, color = WallettoColors.PrimaryGreen)
                         }
                     }
                 }
-                SettingToggleRow("Pending Earnings", "Reminders for unpaid Cash Sources & invoices", prefs.notifyPendingEarnings, { onToggleNotification("pending", it) })
-                SettingToggleRow("Overdue Payments", "Alerts when due dates pass", prefs.notifyOverduePayments, { onToggleNotification("overdue", it) })
-                SettingToggleRow("Debt Repayments", "Upcoming lending & borrowing due dates", prefs.notifyDebtRepayments, { onToggleNotification("debts", it) })
-                SettingToggleRow("Budget Warnings", "50%, 75%, 90% & 100% spend alerts", prefs.notifyBudgetWarnings, { onToggleNotification("budgets", it) })
-                SettingToggleRow("Savings Goals", "Milestone notifications", prefs.notifySavingsGoals, { onToggleNotification("savings", it) })
-                SettingToggleRow("Monthly Summaries", "End-of-month financial digest", prefs.notifyMonthlySummary, { onToggleNotification("monthly", it) })
+                SettingToggleRow(s.pendingEarnings, s.notifPendingSub, prefs.notifyPendingEarnings, { onToggleNotification("pending", it) })
+                SettingToggleRow(s.overduePayments, s.notifOverdueSub, prefs.notifyOverduePayments, { onToggleNotification("overdue", it) })
+                SettingToggleRow(s.debtRepayments, s.notifDebtsSub, prefs.notifyDebtRepayments, { onToggleNotification("debts", it) })
+                SettingToggleRow(s.budgetWarnings, s.notifBudgetsSub, prefs.notifyBudgetWarnings, { onToggleNotification("budgets", it) })
+                SettingToggleRow(s.savingsGoals, s.notifSavingsSub, prefs.notifySavingsGoals, { onToggleNotification("savings", it) })
+                SettingToggleRow(s.monthlySummaries, s.notifMonthlySub, prefs.notifyMonthlySummary, { onToggleNotification("monthly", it) })
             }
         }
 
-        // Language Architecture Readiness (EN / ML / AR)
+        // Language & Localization (Live EN / ML / AR + RTL)
         item {
             WallettoCard {
-                Text("LANGUAGE & LOCALIZATION", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                Text(s.languageAndLocalization, style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Default English with localization-ready architecture for Malayalam & Arabic.",
+                    s.languageDesc,
                     style = MaterialTheme.typography.bodySmall,
                     color = WallettoThemeTokens.colors.secondaryText
                 )
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("en" to "English", "ml" to "Malayalam", "ar" to "Arabic").forEach { (code, label) ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        "en" to "English",
+                        "ml" to "മലയാളം",
+                        "ar" to "العربية"
+                    ).forEach { (code, label) ->
                         FilterChip(
                             selected = prefs.languageCode == code,
                             onClick = { onSetLanguage(code) },
-                            label = { Text(label) }
+                            label = { Text(label) },
+                            modifier = Modifier.testTag("lang_chip_$code")
                         )
                     }
                 }
@@ -587,10 +597,8 @@ fun ProfileAndSettingsScreen(
     if (showSignOutDialog) {
         AlertDialog(
             onDismissRequest = { showSignOutDialog = false },
-            title = { Text("Sign Out of Google Account?") },
-            text = {
-                Text("Your local financial data will NOT be deleted. It remains safely isolated on this device and will automatically restore when you sign back in.")
-            },
+            title = { Text(s.signOutDialogTitle) },
+            text = { Text(s.signOutDialogBody) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -598,9 +606,9 @@ fun ProfileAndSettingsScreen(
                         onSignOut(context)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = WallettoColors.NegativeRed)
-                ) { Text("Sign Out") }
+                ) { Text(s.signOut) }
             },
-            dismissButton = { TextButton(onClick = { showSignOutDialog = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { showSignOutDialog = false }) { Text(s.cancel) } }
         )
     }
 
@@ -653,14 +661,14 @@ fun ProfileAndSettingsScreen(
         var name by remember { mutableStateOf(prefs.profileName) }
         AlertDialog(
             onDismissRequest = { showProfileNameDialog = false },
-            title = { Text("Edit Display Name") },
-            text = { OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Full Name") }, singleLine = true) },
+            title = { Text(s.editDisplayName) },
+            text = { OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(s.fullName) }, singleLine = true) },
             confirmButton = {
                 TextButton(onClick = { onSetProfileName(name); showProfileNameDialog = false }) {
-                    Text("Save", color = WallettoColors.PrimaryGreen)
+                    Text(s.save, color = WallettoColors.PrimaryGreen)
                 }
             },
-            dismissButton = { TextButton(onClick = { showProfileNameDialog = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { showProfileNameDialog = false }) { Text(s.cancel) } }
         )
     }
 

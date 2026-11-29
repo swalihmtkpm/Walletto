@@ -56,6 +56,7 @@ import com.walletto.mt.core.design.SubScreenTopBar
 import com.walletto.mt.core.design.WallettoCard
 import com.walletto.mt.core.design.WallettoColors
 import com.walletto.mt.core.design.WallettoThemeTokens
+import com.walletto.mt.core.localization.LocalAppStrings
 import com.walletto.mt.core.utils.CurrencyFormatter
 import com.walletto.mt.presentation.WallettoUiState
 import com.walletto.mt.presentation.dashboard.TransactionRowCard
@@ -68,6 +69,7 @@ fun WalletsScreen(
     onDeleteWallet: (WalletEntity) -> Unit,
     onTransferClick: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     val hidden = state.preferences.hideBalances
     var showCreate by remember { mutableStateOf(false) }
     var editingWallet by remember { mutableStateOf<WalletEntity?>(null) }
@@ -82,12 +84,12 @@ fun WalletsScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         SubScreenTopBar(
-            title = "Wallets",
-            subtitle = "Unlimited accounts & internal transfers",
+            title = s.wallets,
+            subtitle = s.walletsSubtitle,
             onBack = onBack,
             actions = {
                 IconButton(onClick = onTransferClick, modifier = Modifier.testTag("wallets_transfer_btn")) {
-                    Icon(Icons.Filled.SwapHoriz, contentDescription = "Transfer Money", tint = WallettoColors.TransferBlue)
+                    Icon(Icons.Filled.SwapHoriz, contentDescription = s.transferMoney, tint = WallettoColors.TransferBlue)
                 }
                 IconButton(onClick = { showCreate = true }, modifier = Modifier.testTag("add_wallet_btn")) {
                     Icon(Icons.Filled.Add, contentDescription = "Create Wallet", tint = WallettoColors.PrimaryGreen)
@@ -102,7 +104,7 @@ fun WalletsScreen(
         ) {
             item {
                 WallettoCard {
-                    Text("TOTAL COMBINED WALLET BALANCE", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                    Text(s.totalCombinedWalletBalance, style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
                     Spacer(Modifier.height(6.dp))
                     AmountText(
                         amountPaise = state.snapshot.availableWalletBalancePaise,
@@ -118,7 +120,7 @@ fun WalletsScreen(
                     ) {
                         Icon(Icons.Filled.SwapHoriz, contentDescription = null, tint = WallettoColors.TransferBlue)
                         Spacer(Modifier.width(8.dp))
-                        Text("Internal Transfer Between Wallets")
+                        Text(s.transferMoney)
                     }
                 }
             }

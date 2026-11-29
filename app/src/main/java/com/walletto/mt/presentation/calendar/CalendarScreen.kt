@@ -65,6 +65,7 @@ import com.walletto.mt.core.design.SubScreenTopBar
 import com.walletto.mt.core.design.WallettoCard
 import com.walletto.mt.core.design.WallettoColors
 import com.walletto.mt.core.design.WallettoThemeTokens
+import com.walletto.mt.core.localization.LocalAppStrings
 import com.walletto.mt.core.utils.CurrencyFormatter
 import com.walletto.mt.core.utils.DateUtils
 import com.walletto.mt.domain.calculator.CashEarningWithPayments
@@ -106,6 +107,7 @@ fun CalendarScreen(
     var statusFilter by remember { mutableStateOf("ALL") } // ALL | UPCOMING | PENDING | RECEIVED | OVERDUE
     var markReceivedItem by remember { mutableStateOf<CashEarningWithPayments?>(null) }
 
+    val s = LocalAppStrings.current
     val hidden = state.preferences.hideBalances
     val today = remember { LocalDate.now() }
 
@@ -243,8 +245,8 @@ fun CalendarScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         SubScreenTopBar(
-            title = "Financial Calendar",
-            subtitle = "Expected payments, transactions & due dates",
+            title = s.calendarTitle,
+            subtitle = s.calendarSubtitle,
             onBack = onBack
         )
 
@@ -260,13 +262,13 @@ fun CalendarScreen(
                         FilterChip(
                             selected = mode == "ALL",
                             onClick = { mode = "ALL" },
-                            label = { Text("All Activity") },
+                            label = { Text(s.allActivity) },
                             modifier = Modifier.testTag("calendar_mode_all")
                         )
                         FilterChip(
                             selected = mode == "EXPECTED_PAYMENTS",
                             onClick = { mode = "EXPECTED_PAYMENTS" },
-                            label = { Text("Expected Payments") },
+                            label = { Text(s.expectedPayments) },
                             modifier = Modifier.testTag("calendar_mode_expected")
                         )
                     }
@@ -275,8 +277,8 @@ fun CalendarScreen(
                     OutlinedTextField(
                         value = personQuery,
                         onValueChange = { personQuery = it },
-                        placeholder = { Text("Filter by student, customer or person...") },
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Filter by person") },
+                        placeholder = { Text(s.filterByPersonHint) },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = s.search) },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth().testTag("calendar_person_filter")
@@ -291,7 +293,7 @@ fun CalendarScreen(
                             FilterChip(
                                 selected = selectedSourceId == null,
                                 onClick = { selectedSourceId = null },
-                                label = { Text("All Sources") }
+                                label = { Text(s.allSources) }
                             )
                             state.cashSources.forEach { src ->
                                 FilterChip(
@@ -309,11 +311,11 @@ fun CalendarScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             listOf(
-                                "ALL" to "All",
-                                "UPCOMING" to "Upcoming",
-                                "PENDING" to "Pending",
-                                "OVERDUE" to "Overdue",
-                                "RECEIVED" to "Received"
+                                "ALL" to s.all,
+                                "UPCOMING" to s.upcoming,
+                                "PENDING" to s.pending,
+                                "OVERDUE" to s.overdue,
+                                "RECEIVED" to s.received
                             ).forEach { (k, label) ->
                                 FilterChip(
                                     selected = statusFilter == k,
@@ -424,17 +426,17 @@ fun CalendarScreen(
 
                     Spacer(Modifier.height(10.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        LegendDot(WallettoColors.PositiveGreen, "Received")
-                        LegendDot(WallettoColors.WarningAmber, "Pending")
-                        LegendDot(WallettoColors.NegativeRed, "Overdue/Out")
-                        LegendDot(WallettoColors.TransferBlue, "Partial")
+                        LegendDot(WallettoColors.PositiveGreen, s.received)
+                        LegendDot(WallettoColors.WarningAmber, s.pending)
+                        LegendDot(WallettoColors.NegativeRed, s.overdue)
+                        LegendDot(WallettoColors.TransferBlue, s.partial)
                     }
                 }
             }
 
             item {
                 Text(
-                    text = "Records on ${DateUtils.formatDate(DateUtils.localDateToStartMillis(selectedDate))} (${selectedDayEvents.size})",
+                    text = "${DateUtils.formatDate(DateUtils.localDateToStartMillis(selectedDate))} (${selectedDayEvents.size})",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -444,8 +446,8 @@ fun CalendarScreen(
                 item {
                     EmptyStateCard(
                         icon = Icons.Filled.CalendarMonth,
-                        title = "No Events on This Date",
-                        subtitle = "Tap any date with colored dots to inspect expected payments, transactions, or due dates."
+                        title = s.noEventsOnDate,
+                        subtitle = s.noEventsOnDateSub
                     )
                 }
             } else {
@@ -470,7 +472,7 @@ fun CalendarScreen(
                                     ) {
                                         Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = WallettoColors.PrimaryGreen, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Mark Received", color = WallettoColors.PrimaryGreen, fontSize = 12.sp)
+                                        Text(s.markReceived, color = WallettoColors.PrimaryGreen, fontSize = 12.sp)
                                     }
                                 }
                             }
@@ -488,7 +490,7 @@ fun CalendarScreen(
         var paymentMethod by remember { mutableStateOf(target.earning.paymentMethod.ifBlank { PaymentMethod.CASH }) }
         AlertDialog(
             onDismissRequest = { markReceivedItem = null },
-            title = { Text("Mark Payment Received") },
+            title = { Text(s.markPaymentReceived) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -497,18 +499,18 @@ fun CalendarScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Amount to credit wallet: ${CurrencyFormatter.formatPaise(target.pendingPaise, dropZeroDecimals = true)}",
+                        text = CurrencyFormatter.formatPaise(target.pendingPaise, dropZeroDecimals = true),
                         style = MaterialTheme.typography.bodyMedium,
                         color = WallettoColors.PositiveGreen
                     )
-                    DatePickerFieldButton("Actual Payment Date", paymentDateMillis, onDateSelected = { if (it != null) paymentDateMillis = it })
-                    Text("Destination Wallet", style = MaterialTheme.typography.labelMedium)
+                    DatePickerFieldButton(s.actualPaymentDate, paymentDateMillis, onDateSelected = { if (it != null) paymentDateMillis = it })
+                    Text(s.destinationWallet, style = MaterialTheme.typography.labelMedium)
                     Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         state.wallets.forEach { w ->
                             FilterChip(selected = selectedWalletId == w.id, onClick = { selectedWalletId = w.id }, label = { Text(w.name) })
                         }
                     }
-                    Text("Payment Method", style = MaterialTheme.typography.labelMedium)
+                    Text(s.paymentMethod, style = MaterialTheme.typography.labelMedium)
                     Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         PaymentMethod.all.forEach { pm ->
                             FilterChip(selected = paymentMethod == pm, onClick = { paymentMethod = pm }, label = { Text(pm) })
@@ -531,10 +533,10 @@ fun CalendarScreen(
                         markReceivedItem = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = WallettoColors.PrimaryGreen)
-                ) { Text("Confirm Received") }
+                ) { Text(s.confirmReceived) }
             },
             dismissButton = {
-                TextButton(onClick = { markReceivedItem = null }) { Text("Cancel") }
+                TextButton(onClick = { markReceivedItem = null }) { Text(s.cancel) }
             }
         )
     }

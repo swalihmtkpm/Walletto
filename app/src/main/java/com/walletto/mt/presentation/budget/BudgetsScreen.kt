@@ -53,6 +53,7 @@ import com.walletto.mt.core.design.SubScreenTopBar
 import com.walletto.mt.core.design.WallettoCard
 import com.walletto.mt.core.design.WallettoColors
 import com.walletto.mt.core.design.WallettoThemeTokens
+import com.walletto.mt.core.localization.LocalAppStrings
 import com.walletto.mt.core.utils.CurrencyFormatter
 import com.walletto.mt.core.utils.DateFilterPeriod
 import com.walletto.mt.core.utils.DateUtils
@@ -65,6 +66,7 @@ fun BudgetsScreen(
     onSaveBudget: (BudgetEntity) -> Unit,
     onDeleteBudget: (Long) -> Unit
 ) {
+    val s = LocalAppStrings.current
     val hidden = state.preferences.hideBalances
     var showCreate by remember { mutableStateOf(false) }
 
@@ -74,12 +76,12 @@ fun BudgetsScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         SubScreenTopBar(
-            title = "Budgets",
-            subtitle = "Monthly, weekly & custom category budgets",
+            title = s.navBudgets,
+            subtitle = s.budgetsSubtitle,
             onBack = onBack,
             actions = {
                 IconButton(onClick = { showCreate = true }, modifier = Modifier.testTag("add_budget_btn")) {
-                    Icon(Icons.Filled.Add, contentDescription = "Create Budget", tint = WallettoColors.PrimaryGreen)
+                    Icon(Icons.Filled.Add, contentDescription = s.createBudget, tint = WallettoColors.PrimaryGreen)
                 }
             }
         )
@@ -93,9 +95,9 @@ fun BudgetsScreen(
                 item {
                     EmptyStateCard(
                         icon = Icons.Filled.PieChart,
-                        title = "No Budgets Configured",
-                        subtitle = "Create a monthly Food budget or custom limit with 50% / 75% / 90% / 100% alerts.",
-                        actionLabel = "Create Budget",
+                        title = s.noBudgetsConfigured,
+                        subtitle = s.budgetsSubtitle,
+                        actionLabel = s.createBudget,
                         onActionClick = { showCreate = true }
                     )
                 }

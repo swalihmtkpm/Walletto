@@ -45,6 +45,7 @@ import com.walletto.mt.core.design.DatePickerFieldButton
 import com.walletto.mt.core.design.EmptyStateCard
 import com.walletto.mt.core.design.WallettoColors
 import com.walletto.mt.core.design.WallettoThemeTokens
+import com.walletto.mt.core.localization.LocalAppStrings
 import com.walletto.mt.core.utils.CurrencyFormatter
 import com.walletto.mt.presentation.WallettoUiState
 import com.walletto.mt.presentation.dashboard.TransactionRowCard
@@ -62,6 +63,7 @@ fun TransactionsScreen(
     var editingTx by remember { mutableStateOf<TransactionEntity?>(null) }
     var deletingTx by remember { mutableStateOf<TransactionEntity?>(null) }
 
+    val s = LocalAppStrings.current
     val walletMap = remember(state.wallets) { state.wallets.associateBy { it.id } }
 
     val filtered = remember(state.transactions, searchQuery, selectedType, selectedWalletId, sortByAmountDesc) {
@@ -92,9 +94,9 @@ fun TransactionsScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column {
-                Text("Transactions", style = MaterialTheme.typography.headlineSmall)
+                Text(s.navTransactions, style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    "${filtered.size} recorded operations",
+                    "${filtered.size} ${s.recordedOperationsSuffix}",
                     style = MaterialTheme.typography.bodySmall,
                     color = WallettoThemeTokens.colors.secondaryText
                 )
@@ -102,7 +104,7 @@ fun TransactionsScreen(
             FilterChip(
                 selected = sortByAmountDesc,
                 onClick = { sortByAmountDesc = !sortByAmountDesc },
-                label = { Text(if (sortByAmountDesc) "Highest ₹" else "Latest") },
+                label = { Text(if (sortByAmountDesc) s.highestAmount else s.latest) },
                 leadingIcon = { Icon(Icons.Filled.Sort, contentDescription = "Sort") }
             )
         }
@@ -111,8 +113,8 @@ fun TransactionsScreen(
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            placeholder = { Text("Search person, description, notes...") },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search") },
+            placeholder = { Text(s.searchTransactionsHint) },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = s.search) },
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth().testTag("transactions_search_input")
@@ -124,13 +126,13 @@ fun TransactionsScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             val typeFilters = listOf(
-                null to "All",
-                TransactionType.INCOME_RECEIVED to "Income",
-                TransactionType.EXPENSE to "Expense",
-                TransactionType.WALLET_TRANSFER to "Transfers",
-                TransactionType.LENDING_GIVEN to "Lent",
-                TransactionType.BORROWING_RECEIVED to "Borrowed",
-                TransactionType.SAVINGS_CONTRIBUTION to "Savings"
+                null to s.all,
+                TransactionType.INCOME_RECEIVED to s.navIncome,
+                TransactionType.EXPENSE to s.navExpenses,
+                TransactionType.WALLET_TRANSFER to s.transferMoney,
+                TransactionType.LENDING_GIVEN to s.lent,
+                TransactionType.BORROWING_RECEIVED to s.borrowed,
+                TransactionType.SAVINGS_CONTRIBUTION to s.navSavings
             )
             typeFilters.forEach { (type, label) ->
                 FilterChip(
@@ -154,7 +156,7 @@ fun TransactionsScreen(
                 FilterChip(
                     selected = selectedWalletId == null,
                     onClick = { selectedWalletId = null },
-                    label = { Text("All Wallets") }
+                    label = { Text(s.allWallets) }
                 )
                 state.wallets.forEach { w ->
                     FilterChip(

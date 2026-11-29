@@ -46,6 +46,7 @@ import androidx.fragment.app.FragmentActivity
 import com.walletto.mt.core.design.WallettoColors
 import com.walletto.mt.core.design.WallettoLogoMark
 import com.walletto.mt.core.design.WallettoThemeTokens
+import com.walletto.mt.core.localization.LocalAppStrings
 import com.walletto.mt.core.security.SecurityManager
 import kotlinx.coroutines.delay
 
@@ -90,7 +91,7 @@ fun SplashScreen(onFinished: () -> Unit) {
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "YOUR MONEY. YOUR CONTROL.",
+                text = LocalAppStrings.current.tagline,
                 style = MaterialTheme.typography.labelMedium,
                 color = WallettoColors.PrimaryGreenBright,
                 letterSpacing = 2.2.sp,
@@ -107,6 +108,7 @@ fun PinLockScreen(
     onBiometricUnlocked: () -> Unit
 ) {
     val context = LocalContext.current
+    val s = LocalAppStrings.current
     var entered by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
@@ -139,13 +141,13 @@ fun PinLockScreen(
             WallettoLogoMark(size = 64.dp)
             Spacer(Modifier.height(16.dp))
             Text(
-                text = "Unlock Wallettoᵐᵗ",
+                text = s.unlockWalletto,
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onBackground
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = errorMsg ?: "Enter your 4-digit PIN",
+                text = errorMsg ?: s.enterPinPrompt,
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (errorMsg != null) WallettoColors.NegativeRed else WallettoThemeTokens.colors.secondaryText
             )
@@ -193,7 +195,7 @@ fun PinLockScreen(
                                             errorMsg = null
                                             if (entered.length == 4) {
                                                 if (!onVerifyPin(entered)) {
-                                                    errorMsg = "Incorrect PIN. Try again."
+                                                    errorMsg = s.incorrectPin
                                                     entered = ""
                                                 }
                                             }
@@ -207,7 +209,7 @@ fun PinLockScreen(
             }
             if (biometricEnabled) {
                 TextButton(onClick = { triggerBiometric() }) {
-                    Text("Use Biometrics", color = WallettoColors.PrimaryGreen)
+                    Text(s.useBiometrics, color = WallettoColors.PrimaryGreen)
                 }
             }
             Spacer(Modifier.height(16.dp))

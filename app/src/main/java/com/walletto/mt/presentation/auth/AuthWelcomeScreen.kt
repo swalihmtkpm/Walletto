@@ -59,6 +59,7 @@ import com.walletto.mt.core.auth.SignedInGoogleUser
 import com.walletto.mt.core.design.WallettoColors
 import com.walletto.mt.core.design.WallettoLogoMark
 import com.walletto.mt.core.design.WallettoThemeTokens
+import com.walletto.mt.core.localization.LocalAppStrings
 import kotlinx.coroutines.launch
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
@@ -73,6 +74,7 @@ fun AuthWelcomeScreen(
     onContinueAsGuest: () -> Unit
 ) {
     val context = LocalContext.current
+    val s = LocalAppStrings.current
     val scope = rememberCoroutineScope()
     var isSigningIn by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -112,7 +114,7 @@ fun AuthWelcomeScreen(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "YOUR MONEY. YOUR CONTROL.",
+                    text = s.tagline,
                     style = MaterialTheme.typography.labelMedium,
                     color = WallettoColors.PrimaryGreenBright,
                     letterSpacing = 1.6.sp
@@ -131,18 +133,18 @@ fun AuthWelcomeScreen(
                 ) {
                     AuthFeatureBullet(
                         icon = Icons.Filled.OfflineBolt,
-                        title = "Complete Offline-First Control",
-                        subtitle = "Every rupee, Cash Source, and payment saves locally first — works 100% offline even after login."
+                        title = s.authOfflineTitle,
+                        subtitle = s.authOfflineSub
                     )
                     AuthFeatureBullet(
                         icon = Icons.Filled.CloudDone,
-                        title = "Private Multi-Device Cloud Sync",
-                        subtitle = "Sign in with Google to automatically sync your wallets, Cash Sources, savings, and debts across devices."
+                        title = s.authCloudTitle,
+                        subtitle = s.authCloudSub
                     )
                     AuthFeatureBullet(
                         icon = Icons.Filled.Lock,
-                        title = "Strict Account Isolation",
-                        subtitle = "Each account is isolated under your private Firebase UID with zero-trust cloud security rules."
+                        title = s.authIsolationTitle,
+                        subtitle = s.authIsolationSub
                     )
                 }
             }
@@ -207,11 +209,11 @@ fun AuthWelcomeScreen(
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(Modifier.width(12.dp))
-                    Text("Signing in with Google...", fontWeight = FontWeight.SemiBold)
+                    Text(s.signingInWithGoogle, fontWeight = FontWeight.SemiBold)
                 } else {
-                    Icon(Icons.Filled.VerifiedUser, contentDescription = "Google Sign-In")
+                    Icon(Icons.Filled.VerifiedUser, contentDescription = s.signInWithGoogle)
                     Spacer(Modifier.width(10.dp))
-                    Text("Sign in with Google", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text(s.signInWithGoogle, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -227,19 +229,19 @@ fun AuthWelcomeScreen(
             ) {
                 Icon(
                     Icons.Filled.PersonOutline,
-                    contentDescription = "Continue as Guest",
+                    contentDescription = s.continueAsGuest,
                     tint = Color(0xFFD5E2DA)
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    text = "Continue as Guest (Local Only)",
+                    text = s.continueAsGuest,
                     color = Color(0xFFD5E2DA),
                     fontWeight = FontWeight.Medium
                 )
             }
 
             Text(
-                text = "Guest mode keeps all records strictly on this device. You can sign in with Google anytime from Profile & Settings.",
+                text = s.guestModeNote,
                 style = MaterialTheme.typography.bodySmall,
                 color = WallettoThemeTokens.colors.secondaryText,
                 textAlign = TextAlign.Center,

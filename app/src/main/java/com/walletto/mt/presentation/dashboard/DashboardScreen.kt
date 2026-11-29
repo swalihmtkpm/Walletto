@@ -78,6 +78,8 @@ import com.walletto.mt.core.design.WallettoCard
 import com.walletto.mt.core.design.WallettoColors
 import com.walletto.mt.core.design.WallettoLogoMark
 import com.walletto.mt.core.design.WallettoThemeTokens
+import com.walletto.mt.core.localization.LocalAppStrings
+import com.walletto.mt.core.localization.localizedPeriodLabel
 import com.walletto.mt.core.utils.DateFilterPeriod
 import com.walletto.mt.core.utils.DateUtils
 import com.walletto.mt.presentation.WallettoUiState
@@ -103,6 +105,7 @@ fun DashboardScreen(
 ) {
     val snapshot = state.snapshot
     val hidden = state.preferences.hideBalances
+    val s = LocalAppStrings.current
     var showCustomRangeDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -130,7 +133,7 @@ fun DashboardScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "YOUR MONEY. YOUR CONTROL.",
+                            text = s.tagline,
                             style = MaterialTheme.typography.labelSmall,
                             color = WallettoColors.PrimaryGreenBright,
                             letterSpacing = 0.8.sp
@@ -163,14 +166,14 @@ fun DashboardScreen(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(syncIcon, contentDescription = "Sync status", tint = syncColor, modifier = Modifier.size(14.dp))
+                            Icon(syncIcon, contentDescription = s.syncing, tint = syncColor, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 text = when {
-                                    !state.preferences.isGoogleSignedIn -> "Local"
-                                    state.syncState.isSyncing -> "Syncing"
-                                    state.syncState.isOnline -> if (state.syncState.pendingCount > 0) "${state.syncState.pendingCount}" else "Synced"
-                                    else -> "Offline"
+                                    !state.preferences.isGoogleSignedIn -> s.local
+                                    state.syncState.isSyncing -> s.syncing
+                                    state.syncState.isOnline -> if (state.syncState.pendingCount > 0) "${state.syncState.pendingCount}" else s.synced
+                                    else -> s.offline
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = syncColor,
@@ -232,7 +235,7 @@ fun DashboardScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "AVAILABLE WALLET BALANCE",
+                                text = s.availableWalletBalance,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color(0xFFAAB5AE),
                                 letterSpacing = 1.sp
@@ -243,7 +246,7 @@ fun DashboardScreen(
                                 modifier = Modifier.clickable(onClick = onOpenWallets)
                             ) {
                                 Text(
-                                    text = "${state.wallets.size} Wallets",
+                                    text = "${state.wallets.size} ${s.walletsCountSuffix}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = WallettoColors.PrimaryGreenBright,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -259,13 +262,14 @@ fun DashboardScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(Modifier.height(10.dp))
+                        val periodLbl = localizedPeriodLabel(state.selectedPeriod, s)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column {
-                                Text("NET WORTH", style = MaterialTheme.typography.labelSmall, color = Color(0xFFAAB5AE))
+                                Text(s.netWorth, style = MaterialTheme.typography.labelSmall, color = Color(0xFFAAB5AE))
                                 AmountText(
                                     amountPaise = snapshot.netWorthPaise,
                                     hidden = hidden,
@@ -275,7 +279,7 @@ fun DashboardScreen(
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                 Column(horizontalAlignment = Alignment.End) {
-                                    Text("${state.selectedPeriod.label} In", style = MaterialTheme.typography.labelSmall, color = Color(0xFFAAB5AE))
+                                    Text("$periodLbl ${s.periodInSuffix}", style = MaterialTheme.typography.labelSmall, color = Color(0xFFAAB5AE))
                                     AmountText(
                                         amountPaise = snapshot.periodIncomePaise,
                                         hidden = hidden,
@@ -285,7 +289,7 @@ fun DashboardScreen(
                                     )
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
-                                    Text("${state.selectedPeriod.label} Out", style = MaterialTheme.typography.labelSmall, color = Color(0xFFAAB5AE))
+                                    Text("$periodLbl ${s.periodOutSuffix}", style = MaterialTheme.typography.labelSmall, color = Color(0xFFAAB5AE))
                                     AmountText(
                                         amountPaise = snapshot.periodExpensePaise,
                                         hidden = hidden,
@@ -320,19 +324,19 @@ fun DashboardScreen(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                QuickModulePill("Cash Sources", Icons.Filled.WorkOutline, WallettoColors.PrimaryGreenBright, onOpenCashSources, "shortcut_cash_sources")
-                QuickModulePill("Income Folders", Icons.Filled.FolderSpecial, WallettoColors.PrimaryGreen, onOpenIncomeFolders, "shortcut_income")
-                QuickModulePill("Expenses", Icons.Filled.ReceiptLong, WallettoColors.NegativeRed, onOpenExpenses, "shortcut_expenses")
-                QuickModulePill("Wallets", Icons.Filled.AccountBalanceWallet, WallettoColors.TransferBlue, onOpenWallets, "shortcut_wallets")
-                QuickModulePill("Budgets", Icons.Filled.PieChart, WallettoColors.WarningAmber, onOpenBudgets, "shortcut_budgets")
-                QuickModulePill("Analytics", Icons.Filled.TrendingUp, WallettoColors.InfoTeal, onOpenAnalytics, "shortcut_analytics")
-                QuickModulePill("Calendar", Icons.Filled.CalendarMonth, Color(0xFFAB47BC), onOpenCalendar, "shortcut_calendar")
+                QuickModulePill(s.navCashSources, Icons.Filled.WorkOutline, WallettoColors.PrimaryGreenBright, onOpenCashSources, "shortcut_cash_sources")
+                QuickModulePill(s.incomeFolders, Icons.Filled.FolderSpecial, WallettoColors.PrimaryGreen, onOpenIncomeFolders, "shortcut_income")
+                QuickModulePill(s.navExpenses, Icons.Filled.ReceiptLong, WallettoColors.NegativeRed, onOpenExpenses, "shortcut_expenses")
+                QuickModulePill(s.wallets, Icons.Filled.AccountBalanceWallet, WallettoColors.TransferBlue, onOpenWallets, "shortcut_wallets")
+                QuickModulePill(s.navBudgets, Icons.Filled.PieChart, WallettoColors.WarningAmber, onOpenBudgets, "shortcut_budgets")
+                QuickModulePill(s.navAnalytics, Icons.Filled.TrendingUp, WallettoColors.InfoTeal, onOpenAnalytics, "shortcut_analytics")
+                QuickModulePill(s.navCalendar, Icons.Filled.CalendarMonth, Color(0xFFAB47BC), onOpenCalendar, "shortcut_calendar")
             }
         }
 
         // Cash Sources Overview Card
         item {
-            SectionHeader("Cash Sources", "Manage", onOpenCashSources)
+            SectionHeader(s.navCashSources, s.manage, onOpenCashSources)
             Spacer(Modifier.height(8.dp))
             WallettoCard(onClick = onOpenCashSources, modifier = Modifier.testTag("dashboard_cash_sources_card")) {
                 Row(
@@ -341,30 +345,30 @@ fun DashboardScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.WorkOutline, contentDescription = "Cash Sources", tint = WallettoColors.PrimaryGreenBright, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Filled.WorkOutline, contentDescription = s.navCashSources, tint = WallettoColors.PrimaryGreenBright, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = if (state.cashSources.isEmpty()) "Create Custom Cash Sources" else "${state.cashSources.size} Active Cash Sources",
+                            text = if (state.cashSources.isEmpty()) s.createCustomCashSources else "${state.cashSources.size} ${s.activeCashSourcesSuffix}",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     if (snapshot.totalCashSourcesOverduePaise > 0L) {
-                        StatusBadge("OVERDUE", WallettoColors.NegativeRed)
+                        StatusBadge(s.overdue.uppercase(), WallettoColors.NegativeRed)
                     }
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Column {
-                        Text("Total Earned", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                        Text(s.totalEarned, style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
                         AmountText(snapshot.totalCashSourcesEarnedPaise, hidden = hidden, fontSize = 14.sp, dropZeroDecimals = true)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Received", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                        Text(s.received, style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
                         AmountText(snapshot.totalCashSourcesReceivedPaise, hidden = hidden, color = WallettoColors.PositiveGreen, fontSize = 14.sp, dropZeroDecimals = true)
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text("Pending", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                        Text(s.pending, style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
                         AmountText(snapshot.totalCashSourcesPendingPaise, hidden = hidden, color = WallettoColors.WarningAmber, fontSize = 14.sp, dropZeroDecimals = true)
                     }
                 }
@@ -373,12 +377,12 @@ fun DashboardScreen(
 
         // 8-KPI Financial Cards Grid (2-column structured layout)
         item {
-            SectionHeader("Financial Overview")
+            SectionHeader(s.financialOverview)
             Spacer(Modifier.height(10.dp))
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     KpiGridCard(
-                        title = "Income Received",
+                        title = s.incomeReceived,
                         amountPaise = snapshot.totalIncomeReceivedPaise,
                         accent = WallettoColors.PositiveGreen,
                         hidden = hidden,
@@ -386,7 +390,7 @@ fun DashboardScreen(
                         modifier = Modifier.weight(1f)
                     )
                     KpiGridCard(
-                        title = "Total Expenses",
+                        title = s.totalExpenses,
                         amountPaise = snapshot.totalExpensesPaise,
                         accent = WallettoColors.NegativeRed,
                         hidden = hidden,
@@ -396,7 +400,7 @@ fun DashboardScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     KpiGridCard(
-                        title = "Total Savings",
+                        title = s.totalSavings,
                         amountPaise = snapshot.totalSavingsPaise,
                         accent = WallettoColors.InfoTeal,
                         hidden = hidden,
@@ -404,7 +408,7 @@ fun DashboardScreen(
                         modifier = Modifier.weight(1f)
                     )
                     KpiGridCard(
-                        title = "Pending Earnings",
+                        title = s.pendingEarnings,
                         amountPaise = snapshot.totalPendingEarningsPaise,
                         accent = WallettoColors.WarningAmber,
                         hidden = hidden,
@@ -414,7 +418,7 @@ fun DashboardScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     KpiGridCard(
-                        title = "Money Lent",
+                        title = s.moneyLent,
                         amountPaise = snapshot.totalMoneyLentPaise,
                         accent = WallettoColors.TransferBlue,
                         hidden = hidden,
@@ -422,7 +426,7 @@ fun DashboardScreen(
                         modifier = Modifier.weight(1f)
                     )
                     KpiGridCard(
-                        title = "Money Borrowed",
+                        title = s.moneyBorrowed,
                         amountPaise = snapshot.totalMoneyBorrowedPaise,
                         accent = Color(0xFFAB47BC),
                         hidden = hidden,
@@ -432,7 +436,7 @@ fun DashboardScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     KpiGridCard(
-                        title = "Outstanding Receivables",
+                        title = s.outstandingReceivables,
                         amountPaise = snapshot.outstandingReceivablesPaise,
                         accent = WallettoColors.PositiveGreen,
                         hidden = hidden,
@@ -440,7 +444,7 @@ fun DashboardScreen(
                         modifier = Modifier.weight(1f)
                     )
                     KpiGridCard(
-                        title = "Outstanding Liabilities",
+                        title = s.outstandingLiabilities,
                         amountPaise = snapshot.outstandingLiabilitiesPaise,
                         accent = WallettoColors.NegativeRed,
                         hidden = hidden,
@@ -454,7 +458,7 @@ fun DashboardScreen(
         // Income vs Expense Chart
         item {
             WallettoCard(onClick = onOpenAnalytics) {
-                SectionHeader("Income vs Expense (6M)", "Analytics", onOpenAnalytics)
+                SectionHeader(s.incomeVsExpense6M, s.navAnalytics, onOpenAnalytics)
                 Spacer(Modifier.height(10.dp))
                 IncomeVsExpenseChart(points = snapshot.monthlySeries)
             }
@@ -464,7 +468,7 @@ fun DashboardScreen(
         item {
             val pendingCash = snapshot.cashEarningDetails.filter { it.pendingPaise > 0L }
             val pendingFolders = snapshot.earningDetails.filter { it.pendingPaise > 0L }
-            SectionHeader("Pending Earnings", "Manage", if (pendingCash.isNotEmpty()) onOpenCashSources else onOpenIncomeFolders)
+            SectionHeader(s.pendingEarnings, s.manage, if (pendingCash.isNotEmpty()) onOpenCashSources else onOpenIncomeFolders)
             Spacer(Modifier.height(8.dp))
             if (pendingCash.isEmpty() && pendingFolders.isEmpty()) {
                 WallettoCard(onClick = onOpenCashSources) {
@@ -472,9 +476,9 @@ fun DashboardScreen(
                         Icon(Icons.Filled.HourglassBottom, contentDescription = null, tint = WallettoColors.PrimaryGreen)
                         Spacer(Modifier.width(12.dp))
                         Column {
-                            Text("All earnings settled", style = MaterialTheme.typography.titleSmall)
+                            Text(s.allEarningsSettled, style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "Pending Cash Sources & invoices appear here without inflating your wallet balance.",
+                                s.allEarningsSettledSub,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = WallettoThemeTokens.colors.secondaryText
                             )
@@ -553,34 +557,34 @@ fun DashboardScreen(
 
         // Savings Goals Overview
         item {
-            SectionHeader("Savings Goals", "View All", onOpenSavings)
+            SectionHeader(s.savingsGoals, s.viewAll, onOpenSavings)
             Spacer(Modifier.height(8.dp))
             if (snapshot.savingsSummaries.isEmpty()) {
                 EmptyStateCard(
                     icon = Icons.Filled.Savings,
-                    title = "No Savings Goals Yet",
-                    subtitle = "Create custom folders like Emergency Fund, New Laptop, or Travel.",
-                    actionLabel = "Open Savings",
+                    title = s.noSavingsGoalsYet,
+                    subtitle = s.noSavingsGoalsSub,
+                    actionLabel = s.openSavings,
                     onActionClick = onOpenSavings
                 )
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    snapshot.savingsSummaries.take(2).forEach { s ->
+                    snapshot.savingsSummaries.take(2).forEach { goalSummary ->
                         WallettoCard(onClick = onOpenSavings, contentPadding = PaddingValues(14.dp)) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(s.goal.name, style = MaterialTheme.typography.titleSmall)
+                                Text(goalSummary.goal.name, style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    "${String.format("%.0f", s.completionPercent)}%",
+                                    "${String.format("%.0f", goalSummary.completionPercent)}%",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = WallettoColors.PrimaryGreen
                                 )
                             }
                             Spacer(Modifier.height(8.dp))
-                            AnimatedEmeraldProgressBar(progress = (s.completionPercent / 100.0).toFloat())
+                            AnimatedEmeraldProgressBar(progress = (goalSummary.completionPercent / 100.0).toFloat())
                             Spacer(Modifier.height(6.dp))
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                AmountText(s.currentSavedPaise, hidden = hidden, fontSize = 13.sp, color = WallettoColors.PrimaryGreen)
-                                AmountText(s.goal.targetAmountPaise, hidden = hidden, fontSize = 12.sp, color = WallettoThemeTokens.colors.secondaryText)
+                                AmountText(goalSummary.currentSavedPaise, hidden = hidden, fontSize = 13.sp, color = WallettoColors.PrimaryGreen)
+                                AmountText(goalSummary.goal.targetAmountPaise, hidden = hidden, fontSize = 12.sp, color = WallettoThemeTokens.colors.secondaryText)
                             }
                         }
                     }
@@ -591,7 +595,7 @@ fun DashboardScreen(
         // Budget Overview
         if (snapshot.budgetSummaries.isNotEmpty()) {
             item {
-                SectionHeader("Budgets", "Manage", onOpenBudgets)
+                SectionHeader(s.navBudgets, s.manage, onOpenBudgets)
                 Spacer(Modifier.height(8.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     snapshot.budgetSummaries.take(2).forEach { b ->
@@ -620,14 +624,14 @@ fun DashboardScreen(
 
         // Recent Transactions
         item {
-            SectionHeader("Recent Transactions", "View All", onOpenTransactions)
+            SectionHeader(s.recentTransactions, s.viewAll, onOpenTransactions)
             Spacer(Modifier.height(8.dp))
             if (state.transactions.isEmpty()) {
                 EmptyStateCard(
                     icon = Icons.Filled.SwapHoriz,
-                    title = "No Transactions Yet",
-                    subtitle = "Tap the green + button below to add income, expenses, lending, or savings.",
-                    actionLabel = "Quick Add",
+                    title = s.noTransactionsYet,
+                    subtitle = s.noTransactionsSub,
+                    actionLabel = s.quickAdd,
                     onActionClick = onQuickAddClick
                 )
             } else {
@@ -636,7 +640,7 @@ fun DashboardScreen(
                     state.transactions.take(5).forEach { tx ->
                         TransactionRowCard(
                             tx = tx,
-                            walletName = walletMap[tx.walletId]?.name ?: "Wallet",
+                            walletName = walletMap[tx.walletId]?.name ?: s.wallets,
                             hidden = hidden,
                             onClick = onOpenTransactions
                         )
@@ -651,21 +655,21 @@ fun DashboardScreen(
         var endMillis by remember { mutableLongStateOf(state.customEndMillis ?: System.currentTimeMillis()) }
         AlertDialog(
             onDismissRequest = { showCustomRangeDialog = false },
-            title = { Text("Custom Date Range") },
+            title = { Text(s.customDateRange) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    DatePickerFieldButton("Start Date", startMillis, onDateSelected = { if (it != null) startMillis = it })
-                    DatePickerFieldButton("End Date", endMillis, onDateSelected = { if (it != null) endMillis = it })
+                    DatePickerFieldButton(s.startDate, startMillis, onDateSelected = { if (it != null) startMillis = it })
+                    DatePickerFieldButton(s.endDate, endMillis, onDateSelected = { if (it != null) endMillis = it })
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
                     onSetCustomRange(startMillis, endMillis)
                     showCustomRangeDialog = false
-                }) { Text("Apply", color = WallettoColors.PrimaryGreen) }
+                }) { Text(s.apply, color = WallettoColors.PrimaryGreen) }
             },
             dismissButton = {
-                TextButton(onClick = { showCustomRangeDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showCustomRangeDialog = false }) { Text(s.cancel) }
             }
         )
     }

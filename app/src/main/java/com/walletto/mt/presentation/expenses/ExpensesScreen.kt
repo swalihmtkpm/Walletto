@@ -54,6 +54,8 @@ import com.walletto.mt.core.design.SubScreenTopBar
 import com.walletto.mt.core.design.WallettoCard
 import com.walletto.mt.core.design.WallettoColors
 import com.walletto.mt.core.design.WallettoThemeTokens
+import com.walletto.mt.core.localization.LocalAppStrings
+import com.walletto.mt.core.localization.localizedPeriodLabel
 import com.walletto.mt.presentation.WallettoUiState
 import com.walletto.mt.presentation.dashboard.TransactionRowCard
 
@@ -65,6 +67,7 @@ fun ExpensesScreen(
     onSaveCategory: (ExpenseCategoryEntity) -> Unit,
     onDeleteCategory: (ExpenseCategoryEntity, Long?) -> Unit
 ) {
+    val s = LocalAppStrings.current
     val hidden = state.preferences.hideBalances
     val snapshot = state.snapshot
     val walletMap = remember(state.wallets) { state.wallets.associateBy { it.id } }
@@ -82,12 +85,12 @@ fun ExpensesScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         SubScreenTopBar(
-            title = "Expenses",
-            subtitle = "Spending overview, categories & history",
+            title = s.navExpenses,
+            subtitle = s.expensesSubtitle,
             onBack = onBack,
             actions = {
                 IconButton(onClick = onAddExpense, modifier = Modifier.testTag("add_expense_top_btn")) {
-                    Icon(Icons.Filled.Add, contentDescription = "Add Expense", tint = WallettoColors.NegativeRed)
+                    Icon(Icons.Filled.Add, contentDescription = s.addExpense, tint = WallettoColors.NegativeRed)
                 }
             }
         )
@@ -102,15 +105,15 @@ fun ExpensesScreen(
                 WallettoCard {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Column {
-                            Text("All-Time Expenses", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                            Text(s.allTimeExpenses, style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
                             AmountText(snapshot.totalExpensesPaise, hidden = hidden, color = WallettoColors.NegativeRed, fontSize = 18.sp)
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(state.selectedPeriod.label, style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                            Text(localizedPeriodLabel(state.selectedPeriod, s), style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
                             AmountText(snapshot.periodExpensePaise, hidden = hidden, fontSize = 16.sp)
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("Today", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                            Text(s.today, style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
                             AmountText(snapshot.dailyExpensePaise, hidden = hidden, fontSize = 16.sp)
                         }
                     }

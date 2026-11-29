@@ -8,12 +8,12 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
-import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
@@ -48,6 +48,20 @@ sealed interface GoogleSignInOutcome {
 object AuthManager {
     private const val TAG = "Auth"
 
+    /**
+     * Resolves default_web_client_id at runtime so builds succeed even when google-services.json
+     * is excluded in CI, while automatically using the generated resource whenever present.
+     */
+    private fun resolveDefaultWebClientId(context: Context): String? {
+        val resId = context.resources.getIdentifier(
+            "default_web_client_id",
+            "string",
+            context.packageName
+        )
+        if (resId == 0) return null
+        return runCatching { context.getString(resId) }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
+
     fun authStateFlow(auth: FirebaseAuth = Firebase.auth): Flow<FirebaseUser?> = callbackFlow {
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
             trySend(firebaseAuth.currentUser)
@@ -74,15 +88,11 @@ object AuthManager {
      * Silent startup check using a single GetGoogleIdOption per GetCredentialRequest.
      */
     suspend fun attemptSilentSignIn(context: Context): SignedInGoogleUser? {
+        if (FirebaseApp.getApps(context).isEmpty()) return null
         val existing = currentFirebaseUser()
         if (existing != null) return existing.toSignedInGoogleUser()
 
-        val clientId = try {
-            context.getString(R.string.default_web_client_id)
-        } catch (_: Exception) {
-            return null
-        }
-        if (clientId.isBlank()) return null
+        val clientId = resolveDefaultWebClientId(context) ?: return null
 
         val googleIdOption = GetGoogleIdOption.Builder()
             .setFilterByAuthorizedAccounts(true)
@@ -117,14 +127,11 @@ object AuthManager {
      * Catches GetCredentialCancellationException separately for diagnostic observability.
      */
     suspend fun signInInteractive(activity: Activity): GoogleSignInOutcome {
-        val clientId = try {
-            activity.getString(R.string.default_web_client_id)
-        } catch (_: Exception) {
-            return GoogleSignInOutcome.Error("Google Sign-In configuration missing: default_web_client_id not found.")
+        if (FirebaseApp.getApps(activity).isEmpty()) {
+            return GoogleSignInOutcome.Error("Firebase is not configured in this build. You can continue offline in Guest mode.")
         }
-        if (clientId.isBlank()) {
-            return GoogleSignInOutcome.Error("Google Sign-In client ID is empty.")
-        }
+        val clientId = resolveDefaultWebClientId(activity)
+            ?: return GoogleSignInOutcome.Error("Google Sign-In configuration missing: default_web_client_id not found.")
 
         val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
         val request = GetCredentialRequest.Builder()

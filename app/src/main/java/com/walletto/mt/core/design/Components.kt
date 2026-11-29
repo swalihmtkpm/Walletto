@@ -63,6 +63,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.walletto.mt.core.localization.LocalAppStrings
+import com.walletto.mt.core.localization.localizedPeriodLabel
 import com.walletto.mt.core.utils.CurrencyFormatter
 import com.walletto.mt.core.utils.DateFilterPeriod
 import com.walletto.mt.core.utils.DateUtils
@@ -345,10 +347,11 @@ fun DateFilterChipsRow(
     ) {
         periods.forEach { period ->
             val selected = period == selectedPeriod
+            val s = LocalAppStrings.current
             FilterChip(
                 selected = selected,
                 onClick = { onSelectPeriod(period) },
-                label = { Text(period.label, style = MaterialTheme.typography.labelMedium) },
+                label = { Text(localizedPeriodLabel(period, s), style = MaterialTheme.typography.labelMedium) },
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = WallettoColors.PrimaryGreen,
                     selectedLabelColor = Color.White,

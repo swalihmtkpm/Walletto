@@ -414,7 +414,7 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
     fun setBackupRemindersEnabled(enabled: Boolean) = viewModelScope.launch { settings.setBackupRemindersEnabled(enabled) }
     fun setLanguageCode(code: String) = viewModelScope.launch {
         settings.setLanguageCode(code)
-        emitMessage("Language preference saved.")
+        emitMessage(com.walletto.mt.core.localization.stringsForLanguage(code).languageUpdatedToast)
     }
     fun setProfileName(name: String) = viewModelScope.launch {
         settings.setProfileName(name)

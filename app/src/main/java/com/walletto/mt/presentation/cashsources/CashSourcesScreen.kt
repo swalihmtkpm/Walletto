@@ -63,6 +63,7 @@ import com.walletto.mt.core.design.SubScreenTopBar
 import com.walletto.mt.core.design.WallettoCard
 import com.walletto.mt.core.design.WallettoColors
 import com.walletto.mt.core.design.WallettoThemeTokens
+import com.walletto.mt.core.localization.LocalAppStrings
 import com.walletto.mt.presentation.WallettoUiState
 
 @Composable
@@ -79,6 +80,7 @@ fun CashSourcesScreen(
     var editingSource by remember { mutableStateOf<CashSourceEntity?>(null) }
     var deletingSource by remember { mutableStateOf<CashSourceEntity?>(null) }
 
+    val s = LocalAppStrings.current
     val hidden = state.preferences.hideBalances
     val summaries = state.snapshot.cashSourceSummaries
 
@@ -88,8 +90,8 @@ fun CashSourcesScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         SubScreenTopBar(
-            title = "Cash Sources",
-            subtitle = "Dedicated client, student & service earnings",
+            title = s.navCashSources,
+            subtitle = s.cashSourcesSubtitle,
             onBack = onBack,
             actions = {
                 IconButton(
@@ -129,12 +131,12 @@ fun CashSourcesScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "CASH SOURCES SUMMARY",
+                            text = s.cashSourcesSummary,
                             style = MaterialTheme.typography.labelSmall,
                             color = WallettoThemeTokens.colors.secondaryText
                         )
                         StatusBadge(
-                            label = "${summaries.size} SOURCES",
+                            label = "${summaries.size} ${s.sourcesBadgeSuffix}",
                             color = WallettoColors.PrimaryGreen
                         )
                     }
@@ -144,15 +146,15 @@ fun CashSourcesScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column {
-                            Text("Total Earnings", style = MaterialTheme.typography.bodySmall, color = WallettoThemeTokens.colors.secondaryText)
+                            Text(s.totalEarnings, style = MaterialTheme.typography.bodySmall, color = WallettoThemeTokens.colors.secondaryText)
                             AmountText(state.snapshot.totalCashSourcesEarnedPaise, hidden = hidden, fontSize = 15.sp, dropZeroDecimals = true)
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("Received", style = MaterialTheme.typography.bodySmall, color = WallettoThemeTokens.colors.secondaryText)
+                            Text(s.received, style = MaterialTheme.typography.bodySmall, color = WallettoThemeTokens.colors.secondaryText)
                             AmountText(state.snapshot.totalCashSourcesReceivedPaise, hidden = hidden, color = WallettoColors.PositiveGreen, fontSize = 15.sp, dropZeroDecimals = true)
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("Pending", style = MaterialTheme.typography.bodySmall, color = WallettoThemeTokens.colors.secondaryText)
+                            Text(s.pending, style = MaterialTheme.typography.bodySmall, color = WallettoThemeTokens.colors.secondaryText)
                             AmountText(state.snapshot.totalCashSourcesPendingPaise, hidden = hidden, color = WallettoColors.WarningAmber, fontSize = 15.sp, dropZeroDecimals = true)
                         }
                     }
@@ -165,7 +167,7 @@ fun CashSourcesScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Overdue Pending Earnings", style = MaterialTheme.typography.bodySmall, color = WallettoColors.NegativeRed)
+                            Text(s.overduePendingEarnings, style = MaterialTheme.typography.bodySmall, color = WallettoColors.NegativeRed)
                             AmountText(state.snapshot.totalCashSourcesOverduePaise, hidden = hidden, color = WallettoColors.NegativeRed, fontSize = 14.sp, dropZeroDecimals = true)
                         }
                     }
@@ -179,7 +181,7 @@ fun CashSourcesScreen(
                         ) {
                             Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("New Source")
+                            Text(s.newSource)
                         }
                         OutlinedButton(
                             onClick = onOpenPaymentCalendar,
@@ -188,7 +190,7 @@ fun CashSourcesScreen(
                         ) {
                             Icon(Icons.Filled.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Calendar")
+                            Text(s.navCalendar)
                         }
                     }
                 }
@@ -198,9 +200,9 @@ fun CashSourcesScreen(
                 item {
                     EmptyStateCard(
                         icon = Icons.Filled.WorkOutline,
-                        title = "Create Your First Cash Source",
-                        subtitle = "Track earnings from Teaching, Freelancing, Barber, Designing, Photography, Business, or any custom source — with pending & partial payments.",
-                        actionLabel = "Create Cash Source",
+                        title = s.createFirstCashSourceTitle,
+                        subtitle = s.createFirstCashSourceSub,
+                        actionLabel = s.createCashSource,
                         onActionClick = { showCreateDialog = true }
                     )
                 }
@@ -271,15 +273,15 @@ fun CashSourcesScreen(
                         Spacer(Modifier.height(12.dp))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Column {
-                                Text("Total", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                                Text(s.total, style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
                                 AmountText(item.totalEarningsPaise, hidden = hidden, fontSize = 14.sp, dropZeroDecimals = true)
                             }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("Received", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                                Text(s.received, style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
                                 AmountText(item.totalReceivedPaise, hidden = hidden, color = WallettoColors.PositiveGreen, fontSize = 14.sp, dropZeroDecimals = true)
                             }
                             Column(horizontalAlignment = Alignment.End) {
-                                Text("Pending", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                                Text(s.pending, style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
                                 AmountText(item.totalPendingPaise, hidden = hidden, color = WallettoColors.WarningAmber, fontSize = 14.sp, dropZeroDecimals = true)
                             }
                         }
@@ -355,6 +357,7 @@ private fun CashSourceEditorDialog(
     onDismiss: () -> Unit,
     onSave: (CashSourceEntity) -> Unit
 ) {
+    val s = LocalAppStrings.current
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var description by remember { mutableStateOf(existing?.description ?: "") }
     var iconKey by remember { mutableStateOf(existing?.iconKey ?: "teaching") }
@@ -374,11 +377,10 @@ private fun CashSourceEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (existing == null) "Create Cash Source" else "Edit Cash Source") },
+        title = { Text(if (existing == null) s.createCashSource else s.editCashSource) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (existing == null) {
-                    Text("Quick Suggestions (or type any custom name)", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -399,20 +401,20 @@ private fun CashSourceEditorDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it; error = null },
-                    label = { Text("Source Name *") },
+                    label = { Text(s.sourceNameLabel) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("cash_source_name_input")
                 )
                 OutlinedTextField(
                     value = description,
                     onValueChange = { description = it },
-                    label = { Text("Description (optional)") },
+                    label = { Text(s.descriptionOptional) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text("Custom Icon", style = MaterialTheme.typography.labelMedium)
+                Text(s.customIcon, style = MaterialTheme.typography.labelMedium)
                 IconPickerRow(iconKey, onSelect = { iconKey = it })
-                Text("Custom Color", style = MaterialTheme.typography.labelMedium)
+                Text(s.customColor, style = MaterialTheme.typography.labelMedium)
                 ColorPickerRow(colorHex, onSelect = { colorHex = it })
                 if (error != null) {
                     Text(error!!, color = WallettoColors.NegativeRed, style = MaterialTheme.typography.bodySmall)
@@ -437,10 +439,10 @@ private fun CashSourceEditorDialog(
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = WallettoColors.PrimaryGreen),
                 modifier = Modifier.testTag("save_cash_source_btn")
-            ) { Text("Save") }
+            ) { Text(s.save) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(s.cancel) }
         }
     )
 }

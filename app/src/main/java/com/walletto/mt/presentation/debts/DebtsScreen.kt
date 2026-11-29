@@ -60,6 +60,7 @@ import com.walletto.mt.core.design.StatusBadge
 import com.walletto.mt.core.design.WallettoCard
 import com.walletto.mt.core.design.WallettoColors
 import com.walletto.mt.core.design.WallettoThemeTokens
+import com.walletto.mt.core.localization.LocalAppStrings
 import com.walletto.mt.core.utils.CurrencyFormatter
 import com.walletto.mt.core.utils.DateUtils
 import com.walletto.mt.domain.calculator.BorrowingSummaryItem
@@ -76,6 +77,7 @@ fun DebtsScreen(
     onDeleteLending: (Long) -> Unit,
     onDeleteBorrowing: (Long) -> Unit
 ) {
+    val s = LocalAppStrings.current
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Money I Lent, 1 = Money I Borrowed
     val hidden = state.preferences.hideBalances
     val snapshot = state.snapshot
@@ -98,10 +100,10 @@ fun DebtsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
-                Text("Lending & Borrowing", style = MaterialTheme.typography.headlineSmall)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(s.lendingAndBorrowing, style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    "Principal tracking without inflating income or expenses",
+                    s.debtsSubtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = WallettoThemeTokens.colors.secondaryText
                 )
@@ -113,9 +115,9 @@ fun DebtsScreen(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 modifier = Modifier.testTag("add_debt_top_btn")
             ) {
-                Icon(Icons.Filled.Add, contentDescription = "Add Record", modifier = Modifier.size(18.dp))
+                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
-                Text(if (selectedTab == 0) "Lent" else "Borrowed", style = MaterialTheme.typography.labelMedium)
+                Text(if (selectedTab == 0) s.lent else s.borrowed, style = MaterialTheme.typography.labelMedium)
             }
         }
 
@@ -133,13 +135,13 @@ fun DebtsScreen(
             Tab(
                 selected = selectedTab == 0,
                 onClick = { selectedTab = 0 },
-                text = { Text("Money I Lent (${snapshot.lendingItems.size})") },
+                text = { Text("${s.moneyILent} (${snapshot.lendingItems.size})") },
                 modifier = Modifier.testTag("tab_money_lent")
             )
             Tab(
                 selected = selectedTab == 1,
                 onClick = { selectedTab = 1 },
-                text = { Text("Money I Borrowed (${snapshot.borrowingItems.size})") },
+                text = { Text("${s.moneyIBorrowed} (${snapshot.borrowingItems.size})") },
                 modifier = Modifier.testTag("tab_money_borrowed")
             )
         }
@@ -157,7 +159,7 @@ fun DebtsScreen(
                     WallettoCard {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Column {
-                                Text("Total Lent", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                                Text(s.totalLent, style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
                                 AmountText(snapshot.totalMoneyLentPaise, hidden = hidden, fontSize = 18.sp)
                             }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {

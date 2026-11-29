@@ -2,8 +2,8 @@ package com.walletto.mt.data.sync
 
 import android.content.Context
 import androidx.room.withTransaction
-import com.example.R
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -81,10 +81,30 @@ class CloudSyncEngine(
     private val settings: SettingsDataStore,
     val connectivityObserver: ConnectivityObserver
 ) {
-    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(
-        context.applicationContext.getString(R.string.firestore_database_id)
-    )
-    private val auth get() = Firebase.auth
+    private val appContext: Context = context.applicationContext
+
+    private val firestoreOrNull: FirebaseFirestore? by lazy {
+        if (FirebaseApp.getApps(appContext).isEmpty()) return@lazy null
+        runCatching {
+            val resId = appContext.resources.getIdentifier(
+                "firestore_database_id",
+                "string",
+                appContext.packageName
+            )
+            val dbId = if (resId != 0) appContext.getString(resId) else ""
+            if (dbId.isNotBlank()) FirebaseFirestore.getInstance(dbId)
+            else FirebaseFirestore.getInstance()
+        }.getOrNull()
+    }
+
+    private val firestore: FirebaseFirestore
+        get() = firestoreOrNull
+            ?: throw IllegalStateException("Firebase Cloud Sync is not configured in this build.")
+
+    private val authOrNull get() = runCatching {
+        if (FirebaseApp.getApps(appContext).isEmpty()) null else Firebase.auth
+    }.getOrNull()
+
     private val syncMutex = Mutex()
 
     private val _syncState = MutableStateFlow(
@@ -111,12 +131,13 @@ class CloudSyncEngine(
         photoUrl: String,
         currencyCode: String = "INR"
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        val currentUser = auth.currentUser
-        if (currentUser == null || currentUser.uid != userId || userId == UserScope.GUEST) {
+        val currentUser = authOrNull?.currentUser
+        val fs = firestoreOrNull
+        if (currentUser == null || fs == null || currentUser.uid != userId || userId == UserScope.GUEST) {
             return@withContext Result.success(Unit)
         }
         val path = "users/$userId"
-        val docRef = firestore.collection("users").document(userId)
+        val docRef = fs.collection("users").document(userId)
         try {
             val snap = docRef.get().await()
             val mutableFields = buildMap<String, Any> {
@@ -149,8 +170,8 @@ class CloudSyncEngine(
         if (userId == UserScope.GUEST) {
             return@withContext Result.success("Guest mode active (local-only storage).")
         }
-        val currentUser = auth.currentUser
-        if (currentUser == null || currentUser.uid != userId) {
+        val currentUser = authOrNull?.currentUser
+        if (currentUser == null || firestoreOrNull == null || currentUser.uid != userId) {
             val msg = "Offline mode: changes saved locally and will sync when signed in online."
             _syncState.update { it.copy(isSyncing = false, lastError = null) }
             return@withContext Result.success(msg)

@@ -65,6 +65,7 @@ import com.walletto.mt.core.design.StatusBadge
 import com.walletto.mt.core.design.WallettoCard
 import com.walletto.mt.core.design.WallettoColors
 import com.walletto.mt.core.design.WallettoThemeTokens
+import com.walletto.mt.core.localization.LocalAppStrings
 import com.walletto.mt.core.utils.CurrencyFormatter
 import com.walletto.mt.core.utils.DateUtils
 import com.walletto.mt.presentation.WallettoUiState
@@ -80,6 +81,7 @@ fun SavingsScreen(
     onWithdraw: (goalId: Long, walletId: Long, amountPaise: Long, dateMillis: Long, desc: String) -> Unit,
     onDeleteSavingsTx: (SavingsTransactionEntity) -> Unit
 ) {
+    val s = LocalAppStrings.current
     val hidden = state.preferences.hideBalances
     val summaries = state.snapshot.savingsSummaries
     val walletMap = remember(state.wallets) { state.wallets.associateBy { it.id } }
@@ -101,10 +103,10 @@ fun SavingsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
-                Text("Savings Goals", style = MaterialTheme.typography.headlineSmall)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(s.savingsGoals, style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    "Internal transfers — never double-counted as expenses",
+                    s.savingsSubtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = WallettoThemeTokens.colors.secondaryText
                 )
@@ -116,9 +118,9 @@ fun SavingsScreen(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 modifier = Modifier.testTag("create_savings_goal_btn")
             ) {
-                Icon(Icons.Filled.Add, contentDescription = "Create Goal", modifier = Modifier.size(18.dp))
+                Icon(Icons.Filled.Add, contentDescription = s.newGoal, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("New Goal", style = MaterialTheme.typography.labelMedium)
+                Text(s.newGoal, style = MaterialTheme.typography.labelMedium)
             }
         }
 
@@ -136,11 +138,11 @@ fun SavingsScreen(
                 WallettoCard {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Column {
-                            Text("TOTAL SAVINGS", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                            Text(s.totalSavings.uppercase(), style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
                             AmountText(totalSaved, hidden = hidden, color = WallettoColors.PrimaryGreen, fontSize = 24.sp)
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("TOTAL TARGET", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                            Text(s.totalTarget, style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
                             AmountText(totalTarget, hidden = hidden, fontSize = 15.sp)
                         }
                     }

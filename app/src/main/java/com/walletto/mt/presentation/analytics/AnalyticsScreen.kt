@@ -30,6 +30,7 @@ import com.walletto.mt.core.design.WallettoCard
 import com.walletto.mt.core.design.WallettoColors
 import com.walletto.mt.core.design.WallettoThemeTokens
 import com.walletto.mt.core.design.WeeklySpendingChart
+import com.walletto.mt.core.localization.LocalAppStrings
 import com.walletto.mt.core.utils.DateFilterPeriod
 import com.walletto.mt.presentation.WallettoUiState
 
@@ -39,6 +40,7 @@ fun AnalyticsScreen(
     onBack: () -> Unit,
     onSelectPeriod: (DateFilterPeriod) -> Unit
 ) {
+    val s = LocalAppStrings.current
     val snapshot = state.snapshot
     val hidden = state.preferences.hideBalances
 
@@ -48,8 +50,8 @@ fun AnalyticsScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         SubScreenTopBar(
-            title = "Financial Analytics",
-            subtitle = "Real-time insights computed from your ledger",
+            title = s.financialAnalytics,
+            subtitle = s.analyticsSubtitle,
             onBack = onBack
         )
 
@@ -156,7 +158,7 @@ fun AnalyticsScreen(
                 WallettoCard {
                     Text("7. Pending Earnings & Debt Position", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(12.dp))
-                    AnalyticsMetricRow("Pending Earnings", snapshot.totalPendingEarningsPaise, WallettoColors.WarningAmber, hidden)
+                    AnalyticsMetricRow(s.pendingEarnings, snapshot.totalPendingEarningsPaise, WallettoColors.WarningAmber, hidden)
                     Spacer(Modifier.height(8.dp))
                     AnalyticsMetricRow("Overdue Pending Earnings", snapshot.overduePendingEarningsPaise, WallettoColors.NegativeRed, hidden)
                     Spacer(Modifier.height(8.dp))
