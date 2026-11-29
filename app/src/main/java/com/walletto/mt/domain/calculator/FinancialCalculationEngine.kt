@@ -3,6 +3,10 @@ package com.walletto.mt.domain.calculator
 import com.walletto.mt.core.database.BorrowingEntity
 import com.walletto.mt.core.database.BorrowingRepaymentEntity
 import com.walletto.mt.core.database.BudgetEntity
+import com.walletto.mt.core.database.CashEarningEntity
+import com.walletto.mt.core.database.CashEarningPaymentEntity
+import com.walletto.mt.core.database.CashEarningStatus
+import com.walletto.mt.core.database.CashSourceEntity
 import com.walletto.mt.core.database.EarningEntity
 import com.walletto.mt.core.database.EarningPaymentEntity
 import com.walletto.mt.core.database.EarningStatus
@@ -16,6 +20,7 @@ import com.walletto.mt.core.database.SavingsTxType
 import com.walletto.mt.core.database.TransactionEntity
 import com.walletto.mt.core.database.TransactionType
 import com.walletto.mt.core.database.WalletEntity
+import com.walletto.mt.core.utils.DateFilterPeriod
 import com.walletto.mt.core.utils.DateRange
 import com.walletto.mt.core.utils.DateUtils
 import java.time.LocalDate
@@ -47,6 +52,29 @@ data class IncomeFolderSummary(
     val monthlyEarningsPaise: Long,
     val earningCount: Int,
     val overdueCount: Int
+)
+
+data class CashEarningWithPayments(
+    val earning: CashEarningEntity,
+    val sourceName: String,
+    val sourceColorHex: String,
+    val payments: List<CashEarningPaymentEntity>,
+    val paidPaise: Long,
+    val pendingPaise: Long,
+    val derivedStatus: String,
+    val isOverdue: Boolean
+)
+
+data class CashSourceSummary(
+    val source: CashSourceEntity,
+    val totalEarningsPaise: Long,
+    val totalReceivedPaise: Long,
+    val totalPendingPaise: Long,
+    val overdueEarningsPaise: Long,
+    val monthlyEarningsPaise: Long,
+    val recordCount: Int,
+    val overdueCount: Int,
+    val recentPayments: List<CashEarningPaymentEntity>
 )
 
 data class LendingSummaryItem(
@@ -115,6 +143,10 @@ data class FinancialDashboardSnapshot(
     val totalExpensesPaise: Long,
     val totalSavingsPaise: Long,
     val totalPendingEarningsPaise: Long,
+    val totalCashSourcesEarnedPaise: Long,
+    val totalCashSourcesReceivedPaise: Long,
+    val totalCashSourcesPendingPaise: Long,
+    val totalCashSourcesOverduePaise: Long,
     val totalMoneyLentPaise: Long,
     val totalMoneyBorrowedPaise: Long,
     val outstandingReceivablesPaise: Long,
@@ -129,6 +161,8 @@ data class FinancialDashboardSnapshot(
     val walletSummaries: List<WalletSummary>,
     val folderSummaries: List<IncomeFolderSummary>,
     val earningDetails: List<EarningWithPayments>,
+    val cashSourceSummaries: List<CashSourceSummary>,
+    val cashEarningDetails: List<CashEarningWithPayments>,
     val lendingItems: List<LendingSummaryItem>,
     val borrowingItems: List<BorrowingSummaryItem>,
     val savingsSummaries: List<SavingsGoalSummary>,
@@ -140,15 +174,15 @@ data class FinancialDashboardSnapshot(
 
 /**
  * Centralized, pure, deterministic Financial Calculation Engine.
- * Single Source of Truth for all balances, receivables, liabilities, savings, and net worth.
+ * Single Source of Truth for all balances, Cash Sources, receivables, liabilities, savings, and net worth.
  * Operates exclusively in integer paise (Long) — zero floating-point currency math.
  */
 object FinancialCalculationEngine {
 
     /**
      * Formula A: Available Wallet Balance for a single wallet.
-     * Initial + IncomeReceived + Borrowed + LendingRepayment + TransferIn + SavingsWithdrawal
-     * - Expense - Lent - BorrowingRepayment - TransferOut - SavingsContribution
+     * Pending earnings (Income Folders or Cash Sources) NEVER affect Available Wallet Balance.
+     * Only received payments recorded as INCOME_RECEIVED transactions increase the wallet balance once.
      */
     fun calculateWalletBalance(
         wallet: WalletEntity,
@@ -156,6 +190,7 @@ object FinancialCalculationEngine {
     ): Long {
         var balance = wallet.initialBalancePaise
         for (tx in transactions) {
+            if (tx.isDeleted) continue
             when (tx.type) {
                 TransactionType.INCOME_RECEIVED,
                 TransactionType.BORROWING_RECEIVED,
@@ -178,25 +213,17 @@ object FinancialCalculationEngine {
         return balance
     }
 
-    /**
-     * Combined Available Wallet Balance across all wallets.
-     * Internal transfers between wallets mathematically sum to 0.
-     */
     fun calculateCombinedWalletBalance(
         wallets: List<WalletEntity>,
         transactions: List<TransactionEntity>
-    ): Long = wallets.sumOf { calculateWalletBalance(it, transactions) }
+    ): Long = wallets.filterNot { it.isDeleted }.sumOf { calculateWalletBalance(it, transactions) }
 
-    /**
-     * Formula B: Pending Earnings = Total Recorded Earnings - Total Payments Received.
-     * Never included in Available Wallet Balance.
-     */
     fun calculateEarningWithPayments(
         earning: EarningEntity,
         allPayments: List<EarningPaymentEntity>,
         nowMillis: Long = System.currentTimeMillis()
     ): EarningWithPayments {
-        val payments = allPayments.filter { it.earningId == earning.id }
+        val payments = allPayments.filter { !it.isDeleted && it.earningId == earning.id }
         val paid = payments.sumOf { it.amountPaise }
         val pending = (earning.totalAmountPaise - paid).coerceAtLeast(0L)
         val status = when {
@@ -218,20 +245,88 @@ object FinancialCalculationEngine {
     fun calculateTotalPendingEarnings(
         earnings: List<EarningEntity>,
         earningPayments: List<EarningPaymentEntity>
-    ): Long = earnings.sumOf { earning ->
-        val paid = earningPayments.filter { it.earningId == earning.id }.sumOf { it.amountPaise }
+    ): Long = earnings.filterNot { it.isDeleted }.sumOf { earning ->
+        val paid = earningPayments.filter { !it.isDeleted && it.earningId == earning.id }.sumOf { it.amountPaise }
         (earning.totalAmountPaise - paid).coerceAtLeast(0L)
     }
 
     /**
-     * Formula C: Outstanding Receivables = Total Money Lent - Total Repayments Received.
+     * Cash Sources Calculation:
+     * - Paid = Sum of all CashEarningPaymentEntity for this earning
+     * - Pending = (Total - Paid).coerceAtLeast(0)
+     * - Status = RECEIVED | PARTIALLY_RECEIVED | OVERDUE | PENDING
+     * - Never increases available wallet balance while pending.
      */
+    fun calculateCashEarningWithPayments(
+        earning: CashEarningEntity,
+        allPayments: List<CashEarningPaymentEntity>,
+        sourceName: String = "",
+        sourceColorHex: String = "#00B04F",
+        nowMillis: Long = System.currentTimeMillis()
+    ): CashEarningWithPayments {
+        val payments = allPayments
+            .filter { !it.isDeleted && it.cashEarningId == earning.id }
+            .sortedByDescending { it.paymentDateMillis }
+        val paid = payments.sumOf { it.amountPaise }
+        val pending = (earning.totalAmountPaise - paid).coerceAtLeast(0L)
+        val overdue = pending > 0L && (
+            DateUtils.isOverdue(earning.expectedPaymentDateMillis, nowMillis) ||
+                earning.status == CashEarningStatus.OVERDUE
+            )
+        val derivedStatus = when {
+            pending == 0L && earning.totalAmountPaise > 0L -> CashEarningStatus.RECEIVED
+            paid > 0L && pending > 0L -> CashEarningStatus.PARTIALLY_RECEIVED
+            overdue -> CashEarningStatus.OVERDUE
+            else -> CashEarningStatus.PENDING
+        }
+        return CashEarningWithPayments(
+            earning = earning,
+            sourceName = sourceName,
+            sourceColorHex = sourceColorHex,
+            payments = payments,
+            paidPaise = paid,
+            pendingPaise = pending,
+            derivedStatus = derivedStatus,
+            isOverdue = overdue
+        )
+    }
+
+    fun calculateCashSourceSummary(
+        source: CashSourceEntity,
+        cashEarnings: List<CashEarningEntity>,
+        cashPayments: List<CashEarningPaymentEntity>,
+        currentMonthRange: DateRange = DateUtils.rangeForPeriod(DateFilterPeriod.THIS_MONTH),
+        nowMillis: Long = System.currentTimeMillis()
+    ): CashSourceSummary {
+        val details = cashEarnings
+            .filter { !it.isDeleted && it.sourceId == source.id }
+            .map { calculateCashEarningWithPayments(it, cashPayments, source.name, source.colorHex, nowMillis) }
+        val earningIds = details.map { it.earning.id }.toSet()
+        val recentPayments = cashPayments
+            .filter { !it.isDeleted && it.cashEarningId in earningIds }
+            .sortedByDescending { it.paymentDateMillis }
+            .take(15)
+        return CashSourceSummary(
+            source = source,
+            totalEarningsPaise = details.sumOf { it.earning.totalAmountPaise },
+            totalReceivedPaise = details.sumOf { it.paidPaise },
+            totalPendingPaise = details.sumOf { it.pendingPaise },
+            overdueEarningsPaise = details.filter { it.isOverdue }.sumOf { it.pendingPaise },
+            monthlyEarningsPaise = details
+                .filter { currentMonthRange.contains(it.earning.dateMillis) }
+                .sumOf { it.earning.totalAmountPaise },
+            recordCount = details.size,
+            overdueCount = details.count { it.isOverdue },
+            recentPayments = recentPayments
+        )
+    }
+
     fun calculateLendingSummary(
         lending: LendingEntity,
         allRepayments: List<LendingRepaymentEntity>,
         nowMillis: Long = System.currentTimeMillis()
     ): LendingSummaryItem {
-        val repayments = allRepayments.filter { it.lendingId == lending.id }
+        val repayments = allRepayments.filter { !it.isDeleted && it.lendingId == lending.id }
         val receivedBack = repayments.sumOf { it.amountPaise }
         val remaining = (lending.amountPaise - receivedBack).coerceAtLeast(0L)
         val settled = remaining == 0L
@@ -249,20 +344,17 @@ object FinancialCalculationEngine {
     fun calculateOutstandingReceivables(
         lendings: List<LendingEntity>,
         repayments: List<LendingRepaymentEntity>
-    ): Long = lendings.sumOf { l ->
-        val paid = repayments.filter { it.lendingId == l.id }.sumOf { it.amountPaise }
+    ): Long = lendings.filterNot { it.isDeleted }.sumOf { l ->
+        val paid = repayments.filter { !it.isDeleted && it.lendingId == l.id }.sumOf { it.amountPaise }
         (l.amountPaise - paid).coerceAtLeast(0L)
     }
 
-    /**
-     * Formula D: Outstanding Liabilities = Total Money Borrowed - Total Repayments Made.
-     */
     fun calculateBorrowingSummary(
         borrowing: BorrowingEntity,
         allRepayments: List<BorrowingRepaymentEntity>,
         nowMillis: Long = System.currentTimeMillis()
     ): BorrowingSummaryItem {
-        val repayments = allRepayments.filter { it.borrowingId == borrowing.id }
+        val repayments = allRepayments.filter { !it.isDeleted && it.borrowingId == borrowing.id }
         val repaid = repayments.sumOf { it.amountPaise }
         val remaining = (borrowing.amountPaise - repaid).coerceAtLeast(0L)
         val settled = remaining == 0L
@@ -280,20 +372,17 @@ object FinancialCalculationEngine {
     fun calculateOutstandingLiabilities(
         borrowings: List<BorrowingEntity>,
         repayments: List<BorrowingRepaymentEntity>
-    ): Long = borrowings.sumOf { b ->
-        val paid = repayments.filter { it.borrowingId == b.id }.sumOf { it.amountPaise }
+    ): Long = borrowings.filterNot { it.isDeleted }.sumOf { b ->
+        val paid = repayments.filter { !it.isDeleted && it.borrowingId == b.id }.sumOf { it.amountPaise }
         (b.amountPaise - paid).coerceAtLeast(0L)
     }
 
-    /**
-     * Formula E: Savings Balance = Initial Savings + Contributions - Withdrawals.
-     */
     fun calculateSavingsGoalSummary(
         goal: SavingsGoalEntity,
         allSavingsTxns: List<SavingsTransactionEntity>,
-        currentMonthRange: DateRange = DateUtils.rangeForPeriod(com.walletto.mt.core.utils.DateFilterPeriod.THIS_MONTH)
+        currentMonthRange: DateRange = DateUtils.rangeForPeriod(DateFilterPeriod.THIS_MONTH)
     ): SavingsGoalSummary {
-        val txns = allSavingsTxns.filter { it.goalId == goal.id }
+        val txns = allSavingsTxns.filter { !it.isDeleted && it.goalId == goal.id }
         val netDelta = txns.sumOf { tx ->
             if (tx.type == SavingsTxType.CONTRIBUTION) tx.amountPaise else -tx.amountPaise
         }
@@ -322,12 +411,8 @@ object FinancialCalculationEngine {
     fun calculateTotalSavings(
         goals: List<SavingsGoalEntity>,
         savingsTxns: List<SavingsTransactionEntity>
-    ): Long = goals.sumOf { calculateSavingsGoalSummary(it, savingsTxns).currentSavedPaise }
+    ): Long = goals.filterNot { it.isDeleted }.sumOf { calculateSavingsGoalSummary(it, savingsTxns).currentSavedPaise }
 
-    /**
-     * Formula F: Net Worth = (Available Wallet Balances + Savings + Outstanding Receivables) - Outstanding Liabilities.
-     * Avoids double-counting savings and internal transfers.
-     */
     fun calculateNetWorth(
         availableWalletBalancePaise: Long,
         totalSavingsPaise: Long,
@@ -342,7 +427,8 @@ object FinancialCalculationEngine {
     ): BudgetSummary {
         val spent = transactions
             .filter { tx ->
-                tx.type == TransactionType.EXPENSE &&
+                !tx.isDeleted &&
+                    tx.type == TransactionType.EXPENSE &&
                     tx.dateMillis in budget.startDateMillis..budget.endDateMillis &&
                     (budget.categoryId == null || tx.categoryId == budget.categoryId)
             }
@@ -385,11 +471,15 @@ object FinancialCalculationEngine {
         savingsTransactions: List<SavingsTransactionEntity>,
         budgets: List<BudgetEntity>,
         activeDateRange: DateRange,
+        cashSources: List<CashSourceEntity> = emptyList(),
+        cashEarnings: List<CashEarningEntity> = emptyList(),
+        cashEarningPayments: List<CashEarningPaymentEntity> = emptyList(),
         nowMillis: Long = System.currentTimeMillis()
     ): FinancialDashboardSnapshot {
-        val walletSummaries = wallets.map { wallet ->
-            val balance = calculateWalletBalance(wallet, transactions)
-            val totalIn = transactions.sumOf { tx ->
+        val activeTxns = transactions.filterNot { it.isDeleted }
+        val walletSummaries = wallets.filterNot { it.isDeleted }.map { wallet ->
+            val balance = calculateWalletBalance(wallet, activeTxns)
+            val totalIn = activeTxns.sumOf { tx ->
                 when (tx.type) {
                     TransactionType.INCOME_RECEIVED,
                     TransactionType.BORROWING_RECEIVED,
@@ -399,7 +489,7 @@ object FinancialCalculationEngine {
                     else -> 0L
                 }
             }
-            val totalOut = transactions.sumOf { tx ->
+            val totalOut = activeTxns.sumOf { tx ->
                 when (tx.type) {
                     TransactionType.EXPENSE,
                     TransactionType.LENDING_GIVEN,
@@ -414,7 +504,7 @@ object FinancialCalculationEngine {
 
         val availableWalletBalance = walletSummaries.sumOf { it.balancePaise }
 
-        val periodTxns = transactions.filter { activeDateRange.contains(it.dateMillis) }
+        val periodTxns = activeTxns.filter { activeDateRange.contains(it.dateMillis) }
         val periodIncome = periodTxns
             .filter { it.type == TransactionType.INCOME_RECEIVED }
             .sumOf { it.amountPaise }
@@ -422,24 +512,23 @@ object FinancialCalculationEngine {
             .filter { it.type == TransactionType.EXPENSE }
             .sumOf { it.amountPaise }
 
-        val totalIncomeReceived = transactions
+        val totalIncomeReceived = activeTxns
             .filter { it.type == TransactionType.INCOME_RECEIVED }
             .sumOf { it.amountPaise }
-        val totalExpenses = transactions
+        val totalExpenses = activeTxns
             .filter { it.type == TransactionType.EXPENSE }
             .sumOf { it.amountPaise }
 
-        val todayRange = DateUtils.rangeForPeriod(com.walletto.mt.core.utils.DateFilterPeriod.TODAY)
-        val dailyExpense = transactions
+        val todayRange = DateUtils.rangeForPeriod(DateFilterPeriod.TODAY)
+        val dailyExpense = activeTxns
             .filter { it.type == TransactionType.EXPENSE && todayRange.contains(it.dateMillis) }
             .sumOf { it.amountPaise }
 
-        val earningDetails = earnings.map { calculateEarningWithPayments(it, earningPayments, nowMillis) }
-        val totalPendingEarnings = earningDetails.sumOf { it.pendingPaise }
-        val overduePendingEarnings = earningDetails.filter { it.isOverdue }.sumOf { it.pendingPaise }
-
-        val currentMonthRange = DateUtils.rangeForPeriod(com.walletto.mt.core.utils.DateFilterPeriod.THIS_MONTH)
-        val folderSummaries = incomeFolders.map { folder ->
+        val earningDetails = earnings.filterNot { it.isDeleted }.map {
+            calculateEarningWithPayments(it, earningPayments, nowMillis)
+        }
+        val currentMonthRange = DateUtils.rangeForPeriod(DateFilterPeriod.THIS_MONTH)
+        val folderSummaries = incomeFolders.filterNot { it.isDeleted }.map { folder ->
             val folderEarnings = earningDetails.filter { it.earning.folderId == folder.id }
             IncomeFolderSummary(
                 folder = folder,
@@ -454,17 +543,41 @@ object FinancialCalculationEngine {
             )
         }
 
-        val lendingItems = lendings.map { calculateLendingSummary(it, lendingRepayments, nowMillis) }
-        val totalMoneyLent = lendings.sumOf { it.amountPaise }
+        // Cash Sources calculations
+        val activeCashSources = cashSources.filterNot { it.isDeleted }
+        val sourceMap = activeCashSources.associateBy { it.id }
+        val cashEarningDetails = cashEarnings.filterNot { it.isDeleted }.map { ce ->
+            val src = sourceMap[ce.sourceId]
+            calculateCashEarningWithPayments(
+                earning = ce,
+                allPayments = cashEarningPayments,
+                sourceName = src?.name ?: "Cash Source",
+                sourceColorHex = src?.colorHex ?: "#00B04F",
+                nowMillis = nowMillis
+            )
+        }
+        val cashSourceSummaries = activeCashSources.map { src ->
+            calculateCashSourceSummary(src, cashEarnings, cashEarningPayments, currentMonthRange, nowMillis)
+        }
+        val totalCashSourcesEarned = cashEarningDetails.sumOf { it.earning.totalAmountPaise }
+        val totalCashSourcesReceived = cashEarningDetails.sumOf { it.paidPaise }
+        val totalCashSourcesPending = cashEarningDetails.sumOf { it.pendingPaise }
+        val totalCashSourcesOverdue = cashEarningDetails.filter { it.isOverdue }.sumOf { it.pendingPaise }
+
+        val totalPendingEarnings = earningDetails.sumOf { it.pendingPaise } + totalCashSourcesPending
+        val overduePendingEarnings = earningDetails.filter { it.isOverdue }.sumOf { it.pendingPaise } + totalCashSourcesOverdue
+
+        val lendingItems = lendings.filterNot { it.isDeleted }.map { calculateLendingSummary(it, lendingRepayments, nowMillis) }
+        val totalMoneyLent = lendings.filterNot { it.isDeleted }.sumOf { it.amountPaise }
         val outstandingReceivables = lendingItems.sumOf { it.remainingPaise }
         val overdueLending = lendingItems.filter { it.isOverdue }.sumOf { it.remainingPaise }
 
-        val borrowingItems = borrowings.map { calculateBorrowingSummary(it, borrowingRepayments, nowMillis) }
-        val totalMoneyBorrowed = borrowings.sumOf { it.amountPaise }
+        val borrowingItems = borrowings.filterNot { it.isDeleted }.map { calculateBorrowingSummary(it, borrowingRepayments, nowMillis) }
+        val totalMoneyBorrowed = borrowings.filterNot { it.isDeleted }.sumOf { it.amountPaise }
         val outstandingLiabilities = borrowingItems.sumOf { it.remainingPaise }
         val overdueBorrowing = borrowingItems.filter { it.isOverdue }.sumOf { it.remainingPaise }
 
-        val savingsSummaries = savingsGoals.map { calculateSavingsGoalSummary(it, savingsTransactions, currentMonthRange) }
+        val savingsSummaries = savingsGoals.filterNot { it.isDeleted }.map { calculateSavingsGoalSummary(it, savingsTransactions, currentMonthRange) }
         val totalSavings = savingsSummaries.sumOf { it.currentSavedPaise }
 
         val netWorth = calculateNetWorth(
@@ -474,9 +587,8 @@ object FinancialCalculationEngine {
             outstandingLiabilitiesPaise = outstandingLiabilities
         )
 
-        val budgetSummaries = budgets.map { calculateBudgetSummary(it, transactions, expenseCategories) }
+        val budgetSummaries = budgets.filterNot { it.isDeleted }.map { calculateBudgetSummary(it, activeTxns, expenseCategories) }
 
-        // Category-wise expense distribution for active period
         val periodExpenseTxns = periodTxns.filter { it.type == TransactionType.EXPENSE }
         val categoryMap = expenseCategories.associateBy { it.id }
         val expenseBreakdown = periodExpenseTxns
@@ -494,18 +606,17 @@ object FinancialCalculationEngine {
             }
             .sortedByDescending { it.amountPaise }
 
-        // Last 6 months time series
         val currentYm = YearMonth.from(DateUtils.millisToLocalDate(nowMillis))
         val monthShortFmt = DateTimeFormatter.ofPattern("MMM", Locale.ENGLISH)
         val monthlySeries = (5 downTo 0).map { offset ->
             val ym = currentYm.minusMonths(offset.toLong())
             val start = DateUtils.localDateToStartMillis(ym.atDay(1))
             val end = DateUtils.localDateToEndMillis(ym.atEndOfMonth())
-            val mTxns = transactions.filter { it.dateMillis in start..end }
+            val mTxns = activeTxns.filter { it.dateMillis in start..end }
             val inc = mTxns.filter { it.type == TransactionType.INCOME_RECEIVED }.sumOf { it.amountPaise }
             val exp = mTxns.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPaise }
             val sav = savingsTransactions
-                .filter { it.dateMillis in start..end }
+                .filter { !it.isDeleted && it.dateMillis in start..end }
                 .sumOf { if (it.type == SavingsTxType.CONTRIBUTION) it.amountPaise else -it.amountPaise }
             MonthlyChartPoint(
                 label = ym.format(monthShortFmt),
@@ -517,14 +628,13 @@ object FinancialCalculationEngine {
             )
         }
 
-        // Last 7 days spending
         val today = DateUtils.millisToLocalDate(nowMillis)
         val dayFmt = DateTimeFormatter.ofPattern("EEE", Locale.ENGLISH)
         val weeklySpending = (6 downTo 0).map { offset ->
             val day = today.minusDays(offset.toLong())
             val s = DateUtils.localDateToStartMillis(day)
             val e = DateUtils.localDateToEndMillis(day)
-            val exp = transactions
+            val exp = activeTxns
                 .filter { it.type == TransactionType.EXPENSE && it.dateMillis in s..e }
                 .sumOf { it.amountPaise }
             DailySpendingPoint(
@@ -540,6 +650,10 @@ object FinancialCalculationEngine {
             totalExpensesPaise = totalExpenses,
             totalSavingsPaise = totalSavings,
             totalPendingEarningsPaise = totalPendingEarnings,
+            totalCashSourcesEarnedPaise = totalCashSourcesEarned,
+            totalCashSourcesReceivedPaise = totalCashSourcesReceived,
+            totalCashSourcesPendingPaise = totalCashSourcesPending,
+            totalCashSourcesOverduePaise = totalCashSourcesOverdue,
             totalMoneyLentPaise = totalMoneyLent,
             totalMoneyBorrowedPaise = totalMoneyBorrowed,
             outstandingReceivablesPaise = outstandingReceivables,
@@ -554,6 +668,8 @@ object FinancialCalculationEngine {
             walletSummaries = walletSummaries,
             folderSummaries = folderSummaries,
             earningDetails = earningDetails,
+            cashSourceSummaries = cashSourceSummaries,
+            cashEarningDetails = cashEarningDetails,
             lendingItems = lendingItems,
             borrowingItems = borrowingItems,
             savingsSummaries = savingsSummaries,

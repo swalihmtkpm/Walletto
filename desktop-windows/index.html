@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wallettoᵐᵗ — YOUR MONEY. YOUR CONTROL.</title>
+  <link rel="stylesheet" href="src/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Permanent Left 12-Item Desktop Navigation Sidebar -->
+    <aside class="sidebar" aria-label="Primary Navigation">
+      <div class="brand-header">
+        <div class="brand-mark">W</div>
+        <div>
+          <div class="brand-title">Walletto<sup>mt</sup></div>
+          <div class="brand-sub">YOUR MONEY. YOUR CONTROL.</div>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-view="dashboard" title="Ctrl+1">Dashboard</button>
+        <button class="nav-item" data-view="transactions" title="Ctrl+2">Transactions</button>
+        <button class="nav-item" data-view="cash_sources" title="Ctrl+3">Cash Sources</button>
+        <button class="nav-item" data-view="income" title="Ctrl+4">Income</button>
+        <button class="nav-item" data-view="expenses" title="Ctrl+5">Expenses</button>
+        <button class="nav-item" data-view="savings" title="Ctrl+6">Savings</button>
+        <button class="nav-item" data-view="debts" title="Ctrl+7">Debts</button>
+        <button class="nav-item" data-view="budgets" title="Ctrl+8">Budgets</button>
+        <button class="nav-item" data-view="analytics" title="Ctrl+9">Analytics</button>
+        <button class="nav-item" data-view="calendar">Calendar</button>
+        <button class="nav-item" data-view="profile">Profile</button>
+        <button class="nav-item" data-view="settings">Settings</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div id="syncBadge" class="sync-pill online">SQLite Local-First</div>
+        <button id="btnManualSync" class="btn-outline small">Sync Now</button>
+      </div>
+    </aside>
+
+    <!-- Main Resizable Desktop Workspace -->
+    <main class="workspace">
+      <header class="topbar">
+        <div>
+          <h1 id="viewTitle">Dashboard</h1>
+          <p id="viewSubtitle" class="muted">Offline-first personal finance synchronized with your Android Wallettoᵐᵗ account</p>
+        </div>
+        <div class="topbar-actions">
+          <input id="globalSearch" type="search" placeholder="Search transactions, students, sources... (Ctrl+K)" />
+          <button id="btnExportCsv" class="btn-outline">Export Excel (CSV)</button>
+          <button id="btnExportPdf" class="btn-outline">Print / PDF</button>
+          <button id="btnNewCashSource" class="btn-primary">+ Cash Source</button>
+        </div>
+      </header>
+
+      <section id="viewContainer" class="content-area"></section>
+    </main>
+  </div>
+  <script src="src/main.js"></script>
+</body>
+</html>

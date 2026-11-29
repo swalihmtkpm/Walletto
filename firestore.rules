@@ -1,0 +1,430 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- HARDENED PRIMITIVES ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalInt(data, field) {
+      return !(field in data) || data[field] == null || data[field] is int;
+    }
+
+    function isValidSyncMeta(data, userId) {
+      return data.userId == userId &&
+             data.localId is int && data.localId >= 0 &&
+             data.deleted is bool &&
+             data.version is int && data.version >= 1 &&
+             data.clientUpdatedAtMillis is int && data.clientUpdatedAtMillis >= 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isImmutableSyncUpdate(userId) {
+      return existing().userId == userId &&
+             incoming().userId == existing().userId &&
+             incoming().createdAt == existing().createdAt;
+    }
+
+    // --- VALIDATION BLUEPRINTS ---
+
+    function isValidUserProfile(data, userId) {
+      return data.userId == userId &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             data.currencyCode is string && data.currencyCode.size() >= 3 && data.currencyCode.size() <= 10 &&
+             isOptionalString(data, 'email', 254) &&
+             isOptionalString(data, 'photoUrl', 1000) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidNamedFolder(data, userId) {
+      return isValidSyncMeta(data, userId) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.iconKey is string && data.iconKey.size() >= 1 && data.iconKey.size() <= 50 &&
+             data.colorHex is string && data.colorHex.size() >= 4 && data.colorHex.size() <= 16 &&
+             data.description is string && data.description.size() <= 500 &&
+             data.sortOrder is int && data.sortOrder >= 0 &&
+             data.archived is bool;
+    }
+
+    function isValidWallet(data, userId) {
+      return isValidNamedFolder(data, userId) &&
+             data.initialBalancePaise is int;
+    }
+
+    function isValidTransaction(data, userId) {
+      return isValidSyncMeta(data, userId) &&
+             data.type is string && data.type in [
+               'INCOME_RECEIVED', 'EXPENSE', 'WALLET_TRANSFER',
+               'LENDING_GIVEN', 'LENDING_REPAYMENT',
+               'BORROWING_RECEIVED', 'BORROWING_REPAYMENT',
+               'SAVINGS_CONTRIBUTION', 'SAVINGS_WITHDRAWAL'
+             ] &&
+             data.amountPaise is int && data.amountPaise > 0 &&
+             data.dateMillis is int && data.dateMillis >= 0 &&
+             data.walletId is int && data.walletId >= 0 &&
+             isOptionalInt(data, 'targetWalletId') &&
+             isOptionalInt(data, 'categoryId') &&
+             isOptionalInt(data, 'folderId') &&
+             isOptionalInt(data, 'cashSourceId') &&
+             isOptionalInt(data, 'referenceId') &&
+             data.relatedPerson is string && data.relatedPerson.size() <= 120 &&
+             data.description is string && data.description.size() <= 300 &&
+             data.notes is string && data.notes.size() <= 1000 &&
+             data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 50;
+    }
+
+    function isValidCashEarning(data, userId) {
+      return isValidSyncMeta(data, userId) &&
+             data.sourceId is int && data.sourceId >= 0 &&
+             data.personName is string && data.personName.size() <= 120 &&
+             data.customerName is string && data.customerName.size() <= 120 &&
+             data.serviceDescription is string && data.serviceDescription.size() >= 1 && data.serviceDescription.size() <= 300 &&
+             data.totalAmountPaise is int && data.totalAmountPaise > 0 &&
+             data.dateMillis is int && data.dateMillis >= 0 &&
+             isOptionalInt(data, 'expectedPaymentDateMillis') &&
+             isOptionalInt(data, 'actualPaymentDateMillis') &&
+             isOptionalInt(data, 'destinationWalletId') &&
+             data.status is string && data.status in ['RECEIVED', 'PENDING', 'PARTIALLY_RECEIVED', 'OVERDUE'] &&
+             data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 50 &&
+             data.notes is string && data.notes.size() <= 1000;
+    }
+
+    function isValidCashEarningPayment(data, userId) {
+      return isValidSyncMeta(data, userId) &&
+             data.cashEarningId is int && data.cashEarningId >= 0 &&
+             data.walletId is int && data.walletId >= 0 &&
+             data.transactionId is int && data.transactionId >= 0 &&
+             data.amountPaise is int && data.amountPaise > 0 &&
+             data.paymentDateMillis is int && data.paymentDateMillis >= 0 &&
+             data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 50 &&
+             data.notes is string && data.notes.size() <= 1000;
+    }
+
+    function isValidEarning(data, userId) {
+      return isValidSyncMeta(data, userId) &&
+             data.folderId is int && data.folderId >= 0 &&
+             data.customerName is string && data.customerName.size() <= 120 &&
+             data.serviceDescription is string && data.serviceDescription.size() >= 1 && data.serviceDescription.size() <= 300 &&
+             data.totalAmountPaise is int && data.totalAmountPaise > 0 &&
+             data.dateMillis is int && data.dateMillis >= 0 &&
+             isOptionalInt(data, 'expectedPaymentDateMillis') &&
+             data.status is string && data.status in ['RECEIVED', 'PENDING', 'PARTIALLY_RECEIVED'] &&
+             data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 50 &&
+             data.notes is string && data.notes.size() <= 1000;
+    }
+
+    function isValidEarningPayment(data, userId) {
+      return isValidSyncMeta(data, userId) &&
+             data.earningId is int && data.earningId >= 0 &&
+             data.walletId is int && data.walletId >= 0 &&
+             data.transactionId is int && data.transactionId >= 0 &&
+             data.amountPaise is int && data.amountPaise > 0 &&
+             data.dateMillis is int && data.dateMillis >= 0 &&
+             data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 50 &&
+             data.notes is string && data.notes.size() <= 1000;
+    }
+
+    function isValidLending(data, userId) {
+      return isValidSyncMeta(data, userId) &&
+             data.personName is string && data.personName.size() >= 1 && data.personName.size() <= 120 &&
+             data.amountPaise is int && data.amountPaise > 0 &&
+             data.walletId is int && data.walletId >= 0 &&
+             data.transactionId is int && data.transactionId >= 0 &&
+             data.lendingDateMillis is int && data.lendingDateMillis >= 0 &&
+             isOptionalInt(data, 'expectedReturnDateMillis') &&
+             data.description is string && data.description.size() <= 300 &&
+             data.notes is string && data.notes.size() <= 1000;
+    }
+
+    function isValidLendingRepayment(data, userId) {
+      return isValidSyncMeta(data, userId) &&
+             data.lendingId is int && data.lendingId >= 0 &&
+             data.walletId is int && data.walletId >= 0 &&
+             data.transactionId is int && data.transactionId >= 0 &&
+             data.amountPaise is int && data.amountPaise > 0 &&
+             data.dateMillis is int && data.dateMillis >= 0 &&
+             data.notes is string && data.notes.size() <= 1000;
+    }
+
+    function isValidBorrowing(data, userId) {
+      return isValidSyncMeta(data, userId) &&
+             data.lenderName is string && data.lenderName.size() >= 1 && data.lenderName.size() <= 120 &&
+             data.amountPaise is int && data.amountPaise > 0 &&
+             data.walletId is int && data.walletId >= 0 &&
+             data.transactionId is int && data.transactionId >= 0 &&
+             data.borrowingDateMillis is int && data.borrowingDateMillis >= 0 &&
+             isOptionalInt(data, 'expectedRepaymentDateMillis') &&
+             data.description is string && data.description.size() <= 300 &&
+             data.notes is string && data.notes.size() <= 1000;
+    }
+
+    function isValidBorrowingRepayment(data, userId) {
+      return isValidSyncMeta(data, userId) &&
+             data.borrowingId is int && data.borrowingId >= 0 &&
+             data.walletId is int && data.walletId >= 0 &&
+             data.transactionId is int && data.transactionId >= 0 &&
+             data.amountPaise is int && data.amountPaise > 0 &&
+             data.dateMillis is int && data.dateMillis >= 0 &&
+             data.notes is string && data.notes.size() <= 1000;
+    }
+
+    function isValidSavingsGoal(data, userId) {
+      return isValidNamedFolder(data, userId) &&
+             data.targetAmountPaise is int && data.targetAmountPaise > 0 &&
+             data.initialAmountPaise is int && data.initialAmountPaise >= 0 &&
+             data.startDateMillis is int && data.startDateMillis >= 0 &&
+             isOptionalInt(data, 'targetDateMillis');
+    }
+
+    function isValidSavingsTransaction(data, userId) {
+      return isValidSyncMeta(data, userId) &&
+             data.goalId is int && data.goalId >= 0 &&
+             data.walletId is int && data.walletId >= 0 &&
+             data.transactionId is int && data.transactionId >= 0 &&
+             data.type is string && data.type in ['CONTRIBUTION', 'WITHDRAWAL'] &&
+             data.amountPaise is int && data.amountPaise > 0 &&
+             data.dateMillis is int && data.dateMillis >= 0 &&
+             data.description is string && data.description.size() <= 300;
+    }
+
+    function isValidBudget(data, userId) {
+      return isValidSyncMeta(data, userId) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             isOptionalInt(data, 'categoryId') &&
+             data.amountPaise is int && data.amountPaise > 0 &&
+             data.periodType is string && data.periodType in ['MONTHLY', 'WEEKLY', 'CUSTOM'] &&
+             data.startDateMillis is int && data.startDateMillis >= 0 &&
+             data.endDateMillis is int && data.endDateMillis >= data.startDateMillis &&
+             data.alertThresholdsCsv is string && data.alertThresholdsCsv.size() <= 100;
+    }
+
+    // --- USER PROFILE & ISOLATED SUBCOLLECTIONS ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'currencyCode', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'currencyCode', 'createdAt', 'updatedAt']);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'currencyCode', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /wallets/{syncId} {
+        allow get: if isOwner(userId) && isValidId(syncId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(syncId) && isValidWallet(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'localId', 'name', 'initialBalancePaise', 'iconKey', 'colorHex', 'description', 'sortOrder', 'archived', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'localId', 'name', 'initialBalancePaise', 'iconKey', 'colorHex', 'description', 'sortOrder', 'archived', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(syncId) && isValidWallet(incoming(), userId) && isImmutableSyncUpdate(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['localId', 'name', 'initialBalancePaise', 'iconKey', 'colorHex', 'description', 'sortOrder', 'archived', 'deleted', 'version', 'clientUpdatedAtMillis', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(syncId);
+      }
+
+      match /transactions/{syncId} {
+        allow get: if isOwner(userId) && isValidId(syncId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(syncId) && isValidTransaction(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'localId', 'type', 'amountPaise', 'dateMillis', 'walletId', 'relatedPerson', 'description', 'notes', 'paymentMethod', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'localId', 'type', 'amountPaise', 'dateMillis', 'walletId', 'targetWalletId', 'categoryId', 'folderId', 'cashSourceId', 'referenceId', 'relatedPerson', 'description', 'notes', 'paymentMethod', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(syncId) && isValidTransaction(incoming(), userId) && isImmutableSyncUpdate(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['localId', 'type', 'amountPaise', 'dateMillis', 'walletId', 'targetWalletId', 'categoryId', 'folderId', 'cashSourceId', 'referenceId', 'relatedPerson', 'description', 'notes', 'paymentMethod', 'deleted', 'version', 'clientUpdatedAtMillis', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(syncId);
+      }
+
+      match /cash_sources/{syncId} {
+        allow get: if isOwner(userId) && isValidId(syncId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(syncId) && isValidNamedFolder(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'localId', 'name', 'iconKey', 'colorHex', 'description', 'sortOrder', 'archived', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'localId', 'name', 'iconKey', 'colorHex', 'description', 'sortOrder', 'archived', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(syncId) && isValidNamedFolder(incoming(), userId) && isImmutableSyncUpdate(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['localId', 'name', 'iconKey', 'colorHex', 'description', 'sortOrder', 'archived', 'deleted', 'version', 'clientUpdatedAtMillis', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(syncId);
+      }
+
+      match /cash_earnings/{syncId} {
+        allow get: if isOwner(userId) && isValidId(syncId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(syncId) && isValidCashEarning(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'localId', 'sourceId', 'personName', 'customerName', 'serviceDescription', 'totalAmountPaise', 'dateMillis', 'status', 'paymentMethod', 'notes', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'localId', 'sourceId', 'personName', 'customerName', 'serviceDescription', 'totalAmountPaise', 'dateMillis', 'expectedPaymentDateMillis', 'actualPaymentDateMillis', 'status', 'destinationWalletId', 'paymentMethod', 'notes', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(syncId) && isValidCashEarning(incoming(), userId) && isImmutableSyncUpdate(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['localId', 'sourceId', 'personName', 'customerName', 'serviceDescription', 'totalAmountPaise', 'dateMillis', 'expectedPaymentDateMillis', 'actualPaymentDateMillis', 'status', 'destinationWalletId', 'paymentMethod', 'notes', 'deleted', 'version', 'clientUpdatedAtMillis', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(syncId);
+      }
+
+      match /cash_earning_payments/{syncId} {
+        allow get: if isOwner(userId) && isValidId(syncId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(syncId) && isValidCashEarningPayment(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'localId', 'cashEarningId', 'walletId', 'transactionId', 'amountPaise', 'paymentDateMillis', 'paymentMethod', 'notes', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'localId', 'cashEarningId', 'walletId', 'transactionId', 'amountPaise', 'paymentDateMillis', 'paymentMethod', 'notes', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(syncId) && isValidCashEarningPayment(incoming(), userId) && isImmutableSyncUpdate(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['localId', 'cashEarningId', 'walletId', 'transactionId', 'amountPaise', 'paymentDateMillis', 'paymentMethod', 'notes', 'deleted', 'version', 'clientUpdatedAtMillis', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(syncId);
+      }
+
+      match /income_folders/{syncId} {
+        allow get: if isOwner(userId) && isValidId(syncId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(syncId) && isValidNamedFolder(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'localId', 'name', 'iconKey', 'colorHex', 'description', 'sortOrder', 'archived', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'localId', 'name', 'iconKey', 'colorHex', 'description', 'sortOrder', 'archived', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(syncId) && isValidNamedFolder(incoming(), userId) && isImmutableSyncUpdate(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['localId', 'name', 'iconKey', 'colorHex', 'description', 'sortOrder', 'archived', 'deleted', 'version', 'clientUpdatedAtMillis', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(syncId);
+      }
+
+      match /earnings/{syncId} {
+        allow get: if isOwner(userId) && isValidId(syncId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(syncId) && isValidEarning(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'localId', 'folderId', 'customerName', 'serviceDescription', 'totalAmountPaise', 'dateMillis', 'status', 'paymentMethod', 'notes', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'localId', 'folderId', 'customerName', 'serviceDescription', 'totalAmountPaise', 'dateMillis', 'expectedPaymentDateMillis', 'status', 'paymentMethod', 'notes', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(syncId) && isValidEarning(incoming(), userId) && isImmutableSyncUpdate(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['localId', 'folderId', 'customerName', 'serviceDescription', 'totalAmountPaise', 'dateMillis', 'expectedPaymentDateMillis', 'status', 'paymentMethod', 'notes', 'deleted', 'version', 'clientUpdatedAtMillis', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(syncId);
+      }
+
+      match /earning_payments/{syncId} {
+        allow get: if isOwner(userId) && isValidId(syncId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(syncId) && isValidEarningPayment(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'localId', 'earningId', 'walletId', 'transactionId', 'amountPaise', 'dateMillis', 'paymentMethod', 'notes', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'localId', 'earningId', 'walletId', 'transactionId', 'amountPaise', 'dateMillis', 'paymentMethod', 'notes', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(syncId) && isValidEarningPayment(incoming(), userId) && isImmutableSyncUpdate(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['localId', 'earningId', 'walletId', 'transactionId', 'amountPaise', 'dateMillis', 'paymentMethod', 'notes', 'deleted', 'version', 'clientUpdatedAtMillis', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(syncId);
+      }
+
+      match /expense_categories/{syncId} {
+        allow get: if isOwner(userId) && isValidId(syncId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(syncId) && isValidNamedFolder(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'localId', 'name', 'iconKey', 'colorHex', 'description', 'sortOrder', 'archived', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'localId', 'name', 'iconKey', 'colorHex', 'description', 'sortOrder', 'archived', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(syncId) && isValidNamedFolder(incoming(), userId) && isImmutableSyncUpdate(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['localId', 'name', 'iconKey', 'colorHex', 'description', 'sortOrder', 'archived', 'deleted', 'version', 'clientUpdatedAtMillis', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(syncId);
+      }
+
+      match /lendings/{syncId} {
+        allow get: if isOwner(userId) && isValidId(syncId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(syncId) && isValidLending(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'localId', 'personName', 'amountPaise', 'walletId', 'transactionId', 'lendingDateMillis', 'description', 'notes', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'localId', 'personName', 'amountPaise', 'walletId', 'transactionId', 'lendingDateMillis', 'expectedReturnDateMillis', 'description', 'notes', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(syncId) && isValidLending(incoming(), userId) && isImmutableSyncUpdate(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['localId', 'personName', 'amountPaise', 'walletId', 'transactionId', 'lendingDateMillis', 'expectedReturnDateMillis', 'description', 'notes', 'deleted', 'version', 'clientUpdatedAtMillis', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(syncId);
+      }
+
+      match /lending_repayments/{syncId} {
+        allow get: if isOwner(userId) && isValidId(syncId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(syncId) && isValidLendingRepayment(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'localId', 'lendingId', 'walletId', 'transactionId', 'amountPaise', 'dateMillis', 'notes', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'localId', 'lendingId', 'walletId', 'transactionId', 'amountPaise', 'dateMillis', 'notes', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(syncId) && isValidLendingRepayment(incoming(), userId) && isImmutableSyncUpdate(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['localId', 'lendingId', 'walletId', 'transactionId', 'amountPaise', 'dateMillis', 'notes', 'deleted', 'version', 'clientUpdatedAtMillis', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(syncId);
+      }
+
+      match /borrowings/{syncId} {
+        allow get: if isOwner(userId) && isValidId(syncId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(syncId) && isValidBorrowing(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'localId', 'lenderName', 'amountPaise', 'walletId', 'transactionId', 'borrowingDateMillis', 'description', 'notes', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'localId', 'lenderName', 'amountPaise', 'walletId', 'transactionId', 'borrowingDateMillis', 'expectedRepaymentDateMillis', 'description', 'notes', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(syncId) && isValidBorrowing(incoming(), userId) && isImmutableSyncUpdate(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['localId', 'lenderName', 'amountPaise', 'walletId', 'transactionId', 'borrowingDateMillis', 'expectedRepaymentDateMillis', 'description', 'notes', 'deleted', 'version', 'clientUpdatedAtMillis', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(syncId);
+      }
+
+      match /borrowing_repayments/{syncId} {
+        allow get: if isOwner(userId) && isValidId(syncId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(syncId) && isValidBorrowingRepayment(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'localId', 'borrowingId', 'walletId', 'transactionId', 'amountPaise', 'dateMillis', 'notes', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'localId', 'borrowingId', 'walletId', 'transactionId', 'amountPaise', 'dateMillis', 'notes', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(syncId) && isValidBorrowingRepayment(incoming(), userId) && isImmutableSyncUpdate(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['localId', 'borrowingId', 'walletId', 'transactionId', 'amountPaise', 'dateMillis', 'notes', 'deleted', 'version', 'clientUpdatedAtMillis', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(syncId);
+      }
+
+      match /savings_goals/{syncId} {
+        allow get: if isOwner(userId) && isValidId(syncId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(syncId) && isValidSavingsGoal(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'localId', 'name', 'targetAmountPaise', 'initialAmountPaise', 'startDateMillis', 'iconKey', 'colorHex', 'description', 'sortOrder', 'archived', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'localId', 'name', 'targetAmountPaise', 'initialAmountPaise', 'startDateMillis', 'targetDateMillis', 'iconKey', 'colorHex', 'description', 'sortOrder', 'archived', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(syncId) && isValidSavingsGoal(incoming(), userId) && isImmutableSyncUpdate(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['localId', 'name', 'targetAmountPaise', 'initialAmountPaise', 'startDateMillis', 'targetDateMillis', 'iconKey', 'colorHex', 'description', 'sortOrder', 'archived', 'deleted', 'version', 'clientUpdatedAtMillis', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(syncId);
+      }
+
+      match /savings_transactions/{syncId} {
+        allow get: if isOwner(userId) && isValidId(syncId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(syncId) && isValidSavingsTransaction(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'localId', 'goalId', 'walletId', 'transactionId', 'type', 'amountPaise', 'dateMillis', 'description', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'localId', 'goalId', 'walletId', 'transactionId', 'type', 'amountPaise', 'dateMillis', 'description', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(syncId) && isValidSavingsTransaction(incoming(), userId) && isImmutableSyncUpdate(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['localId', 'goalId', 'walletId', 'transactionId', 'type', 'amountPaise', 'dateMillis', 'description', 'deleted', 'version', 'clientUpdatedAtMillis', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(syncId);
+      }
+
+      match /budgets/{syncId} {
+        allow get: if isOwner(userId) && isValidId(syncId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(syncId) && isValidBudget(incoming(), userId) &&
+                         incoming().keys().hasAll(['userId', 'localId', 'name', 'amountPaise', 'periodType', 'startDateMillis', 'endDateMillis', 'alertThresholdsCsv', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'localId', 'name', 'categoryId', 'amountPaise', 'periodType', 'startDateMillis', 'endDateMillis', 'alertThresholdsCsv', 'deleted', 'version', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(syncId) && isValidBudget(incoming(), userId) && isImmutableSyncUpdate(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['localId', 'name', 'categoryId', 'amountPaise', 'periodType', 'startDateMillis', 'endDateMillis', 'alertThresholdsCsv', 'deleted', 'version', 'clientUpdatedAtMillis', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(syncId);
+      }
+    }
+  }
+}

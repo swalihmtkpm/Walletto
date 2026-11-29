@@ -29,6 +29,7 @@ class FinanceReminderWorker(
 
     override suspend fun doWork(): Result {
         val prefs = SettingsDataStore(applicationContext).preferencesFlow.first()
+        val uid = prefs.activeUserId
         val db = WallettoDatabase.getInstance(applicationContext)
         val now = System.currentTimeMillis()
         val threeDaysMillis = TimeUnit.DAYS.toMillis(3)
@@ -36,32 +37,39 @@ class FinanceReminderWorker(
         ensureChannel(applicationContext)
 
         if (prefs.notifyPendingEarnings || prefs.notifyOverduePayments) {
-            val earnings = db.earningDao().getAllSync()
-            val payments = db.earningPaymentDao().getAllSync()
-            val overdue = earnings.map {
+            val earnings = db.earningDao().getAllSync(uid)
+            val payments = db.earningPaymentDao().getAllSync(uid)
+            val dueFolderEarnings = earnings.map {
                 FinancialCalculationEngine.calculateEarningWithPayments(it, payments, now)
             }.filter { it.pendingPaise > 0L && (it.isOverdue || ((it.earning.expectedPaymentDateMillis ?: Long.MAX_VALUE) - now in 0..threeDaysMillis)) }
 
-            if (overdue.isNotEmpty()) {
-                val total = overdue.sumOf { it.pendingPaise }
+            val cashEarnings = db.cashEarningDao().getAllSync(uid)
+            val cashPayments = db.cashEarningPaymentDao().getAllSync(uid)
+            val dueCashEarnings = cashEarnings.map {
+                FinancialCalculationEngine.calculateCashEarningWithPayments(it, cashPayments, nowMillis = now)
+            }.filter { it.pendingPaise > 0L && (it.isOverdue || ((it.earning.expectedPaymentDateMillis ?: Long.MAX_VALUE) - now in 0..threeDaysMillis)) }
+
+            val totalCount = dueFolderEarnings.size + dueCashEarnings.size
+            if (totalCount > 0) {
+                val total = dueFolderEarnings.sumOf { it.pendingPaise } + dueCashEarnings.sumOf { it.pendingPaise }
                 postNotification(
                     applicationContext,
                     id = 1001,
                     title = "Pending Earnings Attention",
-                    body = "${overdue.size} pending earning(s) totaling ${CurrencyFormatter.formatPaise(total)} are due or overdue."
+                    body = "$totalCount pending earning(s) totaling ${CurrencyFormatter.formatPaise(total)} are due or overdue."
                 )
             }
         }
 
         if (prefs.notifyDebtRepayments) {
-            val lendings = db.lendingDao().getAllSync()
-            val lReps = db.lendingRepaymentDao().getAllSync()
+            val lendings = db.lendingDao().getAllSync(uid)
+            val lReps = db.lendingRepaymentDao().getAllSync(uid)
             val dueLendings = lendings.map {
                 FinancialCalculationEngine.calculateLendingSummary(it, lReps, now)
             }.filter { !it.isSettled && (it.isOverdue || ((it.lending.expectedReturnDateMillis ?: Long.MAX_VALUE) - now in 0..threeDaysMillis)) }
 
-            val borrowings = db.borrowingDao().getAllSync()
-            val bReps = db.borrowingRepaymentDao().getAllSync()
+            val borrowings = db.borrowingDao().getAllSync(uid)
+            val bReps = db.borrowingRepaymentDao().getAllSync(uid)
             val dueBorrowings = borrowings.map {
                 FinancialCalculationEngine.calculateBorrowingSummary(it, bReps, now)
             }.filter { !it.isSettled && (it.isOverdue || ((it.borrowing.expectedRepaymentDateMillis ?: Long.MAX_VALUE) - now in 0..threeDaysMillis)) }
@@ -77,9 +85,9 @@ class FinanceReminderWorker(
         }
 
         if (prefs.notifyBudgetWarnings) {
-            val budgets = db.budgetDao().getAllSync()
-            val txns = db.transactionDao().getAllSync()
-            val cats = db.expenseCategoryDao().getAllSync()
+            val budgets = db.budgetDao().getAllSync(uid)
+            val txns = db.transactionDao().getAllSync(uid)
+            val cats = db.expenseCategoryDao().getAllSync(uid)
             val alerts = budgets
                 .map { FinancialCalculationEngine.calculateBudgetSummary(it, txns, cats) }
                 .filter { (it.highestTriggeredThreshold ?: 0) >= 50 }
@@ -90,6 +98,18 @@ class FinanceReminderWorker(
                     id = 1003,
                     title = "Budget Alert: ${alert.budget.name}",
                     body = "${String.format("%.0f", alert.usagePercent)}% used (${CurrencyFormatter.formatPaise(alert.spentPaise)} of ${CurrencyFormatter.formatPaise(alert.budget.amountPaise)})."
+                )
+            }
+        }
+
+        if (prefs.backupRemindersEnabled) {
+            val fourteenDays = TimeUnit.DAYS.toMillis(14)
+            if (prefs.lastBackupMillis > 0L && (now - prefs.lastBackupMillis) >= fourteenDays) {
+                postNotification(
+                    applicationContext,
+                    id = 1004,
+                    title = "Wallettoᵐᵗ Backup Reminder",
+                    body = "It has been over 2 weeks since your last local JSON backup. Create a fresh backup in Profile."
                 )
             }
         }

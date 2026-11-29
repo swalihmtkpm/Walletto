@@ -26,6 +26,9 @@ import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.HourglassBottom
 import androidx.compose.material.icons.filled.PieChart
@@ -35,6 +38,7 @@ import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.WorkOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -84,6 +88,7 @@ fun DashboardScreen(
     onToggleHideBalances: () -> Unit,
     onSelectPeriod: (DateFilterPeriod) -> Unit,
     onSetCustomRange: (Long, Long) -> Unit,
+    onOpenCashSources: () -> Unit,
     onOpenIncomeFolders: () -> Unit,
     onOpenExpenses: () -> Unit,
     onOpenWallets: () -> Unit,
@@ -93,6 +98,7 @@ fun DashboardScreen(
     onOpenSavings: () -> Unit,
     onOpenDebts: () -> Unit,
     onOpenTransactions: () -> Unit,
+    onOpenProfile: () -> Unit,
     onQuickAddClick: () -> Unit
 ) {
     val snapshot = state.snapshot
@@ -106,7 +112,7 @@ fun DashboardScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Branded Header
+        // Branded Header + Live Sync Status Pill
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -132,6 +138,47 @@ fun DashboardScreen(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Compact Online / Offline / Sync Pill
+                    val syncColor = when {
+                        !state.preferences.isGoogleSignedIn -> WallettoThemeTokens.colors.secondaryText
+                        state.syncState.isSyncing -> WallettoColors.TransferBlue
+                        state.syncState.lastError != null -> WallettoColors.NegativeRed
+                        state.syncState.isOnline -> WallettoColors.PrimaryGreenBright
+                        else -> WallettoColors.WarningAmber
+                    }
+                    val syncIcon = when {
+                        state.syncState.isSyncing -> Icons.Filled.CloudSync
+                        state.preferences.isGoogleSignedIn && state.syncState.isOnline -> Icons.Filled.CloudDone
+                        else -> Icons.Filled.CloudOff
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = syncColor.copy(alpha = 0.14f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onOpenProfile)
+                            .testTag("dashboard_sync_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(syncIcon, contentDescription = "Sync status", tint = syncColor, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = when {
+                                    !state.preferences.isGoogleSignedIn -> "Local"
+                                    state.syncState.isSyncing -> "Syncing"
+                                    state.syncState.isOnline -> if (state.syncState.pendingCount > 0) "${state.syncState.pendingCount}" else "Synced"
+                                    else -> "Offline"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = syncColor,
+                                fontSize = 10.sp
+                            )
+                        }
+                    }
+
                     IconButton(
                         onClick = onToggleHideBalances,
                         modifier = Modifier.minimumInteractiveComponentSize().testTag("toggle_hide_balance")
@@ -150,16 +197,6 @@ fun DashboardScreen(
                             imageVector = Icons.Filled.CalendarMonth,
                             contentDescription = "Financial Calendar",
                             tint = WallettoThemeTokens.colors.secondaryText
-                        )
-                    }
-                    IconButton(
-                        onClick = onOpenAnalytics,
-                        modifier = Modifier.minimumInteractiveComponentSize().testTag("open_analytics_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Analytics,
-                            contentDescription = "Financial Analytics",
-                            tint = WallettoColors.PrimaryGreen
                         )
                     }
                 }
@@ -275,7 +312,7 @@ fun DashboardScreen(
             )
         }
 
-        // Quick Module Shortcuts
+        // Quick Module Shortcuts (including dedicated Cash Sources)
         item {
             Row(
                 modifier = Modifier
@@ -283,6 +320,7 @@ fun DashboardScreen(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                QuickModulePill("Cash Sources", Icons.Filled.WorkOutline, WallettoColors.PrimaryGreenBright, onOpenCashSources, "shortcut_cash_sources")
                 QuickModulePill("Income Folders", Icons.Filled.FolderSpecial, WallettoColors.PrimaryGreen, onOpenIncomeFolders, "shortcut_income")
                 QuickModulePill("Expenses", Icons.Filled.ReceiptLong, WallettoColors.NegativeRed, onOpenExpenses, "shortcut_expenses")
                 QuickModulePill("Wallets", Icons.Filled.AccountBalanceWallet, WallettoColors.TransferBlue, onOpenWallets, "shortcut_wallets")
@@ -292,7 +330,48 @@ fun DashboardScreen(
             }
         }
 
-        // 9-KPI Financial Cards Grid (2-column structured layout)
+        // Cash Sources Overview Card
+        item {
+            SectionHeader("Cash Sources", "Manage", onOpenCashSources)
+            Spacer(Modifier.height(8.dp))
+            WallettoCard(onClick = onOpenCashSources, modifier = Modifier.testTag("dashboard_cash_sources_card")) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.WorkOutline, contentDescription = "Cash Sources", tint = WallettoColors.PrimaryGreenBright, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (state.cashSources.isEmpty()) "Create Custom Cash Sources" else "${state.cashSources.size} Active Cash Sources",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (snapshot.totalCashSourcesOverduePaise > 0L) {
+                        StatusBadge("OVERDUE", WallettoColors.NegativeRed)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column {
+                        Text("Total Earned", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                        AmountText(snapshot.totalCashSourcesEarnedPaise, hidden = hidden, fontSize = 14.sp, dropZeroDecimals = true)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Received", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                        AmountText(snapshot.totalCashSourcesReceivedPaise, hidden = hidden, color = WallettoColors.PositiveGreen, fontSize = 14.sp, dropZeroDecimals = true)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("Pending", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                        AmountText(snapshot.totalCashSourcesPendingPaise, hidden = hidden, color = WallettoColors.WarningAmber, fontSize = 14.sp, dropZeroDecimals = true)
+                    }
+                }
+            }
+        }
+
+        // 8-KPI Financial Cards Grid (2-column structured layout)
         item {
             SectionHeader("Financial Overview")
             Spacer(Modifier.height(10.dp))
@@ -329,7 +408,7 @@ fun DashboardScreen(
                         amountPaise = snapshot.totalPendingEarningsPaise,
                         accent = WallettoColors.WarningAmber,
                         hidden = hidden,
-                        onClick = onOpenIncomeFolders,
+                        onClick = onOpenCashSources,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -381,20 +460,21 @@ fun DashboardScreen(
             }
         }
 
-        // Pending Earnings Overview
+        // Pending Earnings Overview (Cash Sources + Income Folders)
         item {
-            val pendingList = snapshot.earningDetails.filter { it.pendingPaise > 0L }
-            SectionHeader("Pending Earnings", "Manage", onOpenIncomeFolders)
+            val pendingCash = snapshot.cashEarningDetails.filter { it.pendingPaise > 0L }
+            val pendingFolders = snapshot.earningDetails.filter { it.pendingPaise > 0L }
+            SectionHeader("Pending Earnings", "Manage", if (pendingCash.isNotEmpty()) onOpenCashSources else onOpenIncomeFolders)
             Spacer(Modifier.height(8.dp))
-            if (pendingList.isEmpty()) {
-                WallettoCard(onClick = onOpenIncomeFolders) {
+            if (pendingCash.isEmpty() && pendingFolders.isEmpty()) {
+                WallettoCard(onClick = onOpenCashSources) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.HourglassBottom, contentDescription = null, tint = WallettoColors.PrimaryGreen)
                         Spacer(Modifier.width(12.dp))
                         Column {
                             Text("All earnings settled", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "Pending customer invoices appear here without inflating your wallet balance.",
+                                "Pending Cash Sources & invoices appear here without inflating your wallet balance.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = WallettoThemeTokens.colors.secondaryText
                             )
@@ -403,7 +483,39 @@ fun DashboardScreen(
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    pendingList.take(3).forEach { item ->
+                    pendingCash.take(3).forEach { item ->
+                        WallettoCard(onClick = onOpenCashSources, contentPadding = PaddingValues(14.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${item.sourceName} • ${item.earning.customerName.ifBlank { item.earning.personName }}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = item.earning.serviceDescription,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = WallettoThemeTokens.colors.secondaryText,
+                                        maxLines = 1
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    AmountText(item.pendingPaise, hidden = hidden, color = WallettoColors.WarningAmber, fontSize = 14.sp, dropZeroDecimals = true)
+                                    if (item.isOverdue) {
+                                        StatusBadge("OVERDUE", WallettoColors.NegativeRed)
+                                    } else {
+                                        StatusBadge("PENDING", WallettoColors.WarningAmber)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    pendingFolders.take(2).forEach { item ->
                         WallettoCard(onClick = onOpenIncomeFolders, contentPadding = PaddingValues(14.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -425,7 +537,7 @@ fun DashboardScreen(
                                     )
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
-                                    AmountText(item.pendingPaise, hidden = hidden, color = WallettoColors.WarningAmber, fontSize = 14.sp)
+                                    AmountText(item.pendingPaise, hidden = hidden, color = WallettoColors.WarningAmber, fontSize = 14.sp, dropZeroDecimals = true)
                                     if (item.isOverdue) {
                                         StatusBadge("OVERDUE", WallettoColors.NegativeRed)
                                     } else {

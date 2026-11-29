@@ -1,0 +1,42 @@
+name: Build Wallettoᵐᵗ Windows Installer (.exe & .msi)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "desktop-windows/**"
+      - ".github/workflows/build-windows.yml"
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop-windows
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Rust Stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Tauri CLI dependencies
+        run: npm install
+
+      - name: Build Windows NSIS (.exe) & MSI Installers
+        run: npm run build
+
+      - name: Upload Windows Installer Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Walletto-mt-Windows-Installers
+          path: |
+            desktop-windows/src-tauri/target/release/bundle/nsis/*.exe
+            desktop-windows/src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: warn

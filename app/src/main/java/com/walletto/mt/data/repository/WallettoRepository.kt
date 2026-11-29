@@ -5,6 +5,10 @@ import com.walletto.mt.core.database.AppSettingsEntity
 import com.walletto.mt.core.database.BorrowingEntity
 import com.walletto.mt.core.database.BorrowingRepaymentEntity
 import com.walletto.mt.core.database.BudgetEntity
+import com.walletto.mt.core.database.CashEarningEntity
+import com.walletto.mt.core.database.CashEarningPaymentEntity
+import com.walletto.mt.core.database.CashEarningStatus
+import com.walletto.mt.core.database.CashSourceEntity
 import com.walletto.mt.core.database.EarningEntity
 import com.walletto.mt.core.database.EarningPaymentEntity
 import com.walletto.mt.core.database.EarningStatus
@@ -16,42 +20,425 @@ import com.walletto.mt.core.database.ReminderEntity
 import com.walletto.mt.core.database.SavingsGoalEntity
 import com.walletto.mt.core.database.SavingsTransactionEntity
 import com.walletto.mt.core.database.SavingsTxType
+import com.walletto.mt.core.database.SyncOperation
+import com.walletto.mt.core.database.SyncQueueEntity
+import com.walletto.mt.core.database.SyncStatus
 import com.walletto.mt.core.database.TransactionEntity
 import com.walletto.mt.core.database.TransactionType
+import com.walletto.mt.core.database.UserScope
 import com.walletto.mt.core.database.WalletEntity
 import com.walletto.mt.core.database.WallettoDatabase
+import com.walletto.mt.data.sync.SyncCollections
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
 
 /**
- * Atomic Repository coordinating all 15 Room tables.
- * Every financial mutation runs inside database.withTransaction { ... } to keep
- * domain records and transaction ledger 100% consistent.
+ * Atomic, Offline-First, Account-Isolated Repository coordinating all Room tables.
+ * - All reads/writes are strictly scoped to activeUserId ("guest" or Firebase UID).
+ * - Signing out or switching accounts NEVER deletes local SQLite data.
+ * - Every mutation atomically marks sync metadata and enqueues sync work for signed-in users.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class WallettoRepository(private val db: WallettoDatabase) {
 
-    val walletsFlow: Flow<List<WalletEntity>> = db.walletDao().observeActiveWallets()
-    val transactionsFlow: Flow<List<TransactionEntity>> = db.transactionDao().observeAll()
-    val incomeFoldersFlow: Flow<List<IncomeFolderEntity>> = db.incomeFolderDao().observeAll()
-    val earningsFlow: Flow<List<EarningEntity>> = db.earningDao().observeAll()
-    val earningPaymentsFlow: Flow<List<EarningPaymentEntity>> = db.earningPaymentDao().observeAll()
-    val expenseCategoriesFlow: Flow<List<ExpenseCategoryEntity>> = db.expenseCategoryDao().observeAll()
-    val lendingsFlow: Flow<List<LendingEntity>> = db.lendingDao().observeAll()
-    val lendingRepaymentsFlow: Flow<List<LendingRepaymentEntity>> = db.lendingRepaymentDao().observeAll()
-    val borrowingsFlow: Flow<List<BorrowingEntity>> = db.borrowingDao().observeAll()
-    val borrowingRepaymentsFlow: Flow<List<BorrowingRepaymentEntity>> = db.borrowingRepaymentDao().observeAll()
-    val savingsGoalsFlow: Flow<List<SavingsGoalEntity>> = db.savingsGoalDao().observeAll()
-    val savingsTransactionsFlow: Flow<List<SavingsTransactionEntity>> = db.savingsTransactionDao().observeAll()
-    val budgetsFlow: Flow<List<BudgetEntity>> = db.budgetDao().observeAll()
-    val remindersFlow: Flow<List<ReminderEntity>> = db.reminderDao().observeAll()
+    private val _activeUserId = MutableStateFlow(UserScope.GUEST)
+    val activeUserIdFlow: StateFlow<String> = _activeUserId.asStateFlow()
+
+    val currentUserId: String get() = _activeUserId.value
+
+    suspend fun setActiveUser(userId: String) {
+        val safeUid = userId.ifBlank { UserScope.GUEST }
+        _activeUserId.value = safeUid
+        WallettoDatabase.seedInitialStructure(db, safeUid)
+    }
+
+    private fun pendingStatusFor(userId: String): String =
+        if (userId == UserScope.GUEST) SyncStatus.LOCAL_ONLY else SyncStatus.PENDING_UPLOAD
+
+    private suspend fun enqueueIfCloudUser(
+        userId: String,
+        collection: String,
+        syncId: String,
+        localRowId: Long,
+        operation: String = SyncOperation.UPSERT
+    ) {
+        if (userId == UserScope.GUEST) return
+        val existing = db.syncQueueDao().findItem(userId, collection, syncId)
+        db.syncQueueDao().upsert(
+            SyncQueueEntity(
+                id = existing?.id ?: 0L,
+                userId = userId,
+                collectionName = collection,
+                syncId = syncId,
+                localRowId = localRowId,
+                operation = operation,
+                status = SyncStatus.PENDING_UPLOAD,
+                retryCount = 0,
+                lastError = "",
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    val walletsFlow: Flow<List<WalletEntity>> = _activeUserId.flatMapLatest { db.walletDao().observeActiveWallets(it) }
+    val transactionsFlow: Flow<List<TransactionEntity>> = _activeUserId.flatMapLatest { db.transactionDao().observeAll(it) }
+    val cashSourcesFlow: Flow<List<CashSourceEntity>> = _activeUserId.flatMapLatest { db.cashSourceDao().observeAll(it) }
+    val cashEarningsFlow: Flow<List<CashEarningEntity>> = _activeUserId.flatMapLatest { db.cashEarningDao().observeAll(it) }
+    val cashEarningPaymentsFlow: Flow<List<CashEarningPaymentEntity>> = _activeUserId.flatMapLatest { db.cashEarningPaymentDao().observeAll(it) }
+    val incomeFoldersFlow: Flow<List<IncomeFolderEntity>> = _activeUserId.flatMapLatest { db.incomeFolderDao().observeAll(it) }
+    val earningsFlow: Flow<List<EarningEntity>> = _activeUserId.flatMapLatest { db.earningDao().observeAll(it) }
+    val earningPaymentsFlow: Flow<List<EarningPaymentEntity>> = _activeUserId.flatMapLatest { db.earningPaymentDao().observeAll(it) }
+    val expenseCategoriesFlow: Flow<List<ExpenseCategoryEntity>> = _activeUserId.flatMapLatest { db.expenseCategoryDao().observeAll(it) }
+    val lendingsFlow: Flow<List<LendingEntity>> = _activeUserId.flatMapLatest { db.lendingDao().observeAll(it) }
+    val lendingRepaymentsFlow: Flow<List<LendingRepaymentEntity>> = _activeUserId.flatMapLatest { db.lendingRepaymentDao().observeAll(it) }
+    val borrowingsFlow: Flow<List<BorrowingEntity>> = _activeUserId.flatMapLatest { db.borrowingDao().observeAll(it) }
+    val borrowingRepaymentsFlow: Flow<List<BorrowingRepaymentEntity>> = _activeUserId.flatMapLatest { db.borrowingRepaymentDao().observeAll(it) }
+    val savingsGoalsFlow: Flow<List<SavingsGoalEntity>> = _activeUserId.flatMapLatest { db.savingsGoalDao().observeAll(it) }
+    val savingsTransactionsFlow: Flow<List<SavingsTransactionEntity>> = _activeUserId.flatMapLatest { db.savingsTransactionDao().observeAll(it) }
+    val budgetsFlow: Flow<List<BudgetEntity>> = _activeUserId.flatMapLatest { db.budgetDao().observeAll(it) }
+    val remindersFlow: Flow<List<ReminderEntity>> = _activeUserId.flatMapLatest { db.reminderDao().observeAll(it) }
+    val pendingSyncCountFlow: Flow<Int> = _activeUserId.flatMapLatest { db.syncQueueDao().observePendingCount(it) }
+
+    suspend fun hasGuestLocalData(): Boolean {
+        val tx = db.transactionDao().getAllSync(UserScope.GUEST)
+        val cashSrc = db.cashSourceDao().getAllSync(UserScope.GUEST)
+        val earn = db.earningDao().getAllSync(UserScope.GUEST)
+        return tx.isNotEmpty() || cashSrc.isNotEmpty() || earn.isNotEmpty()
+    }
+
+    /**
+     * Migrates local guest records into a newly signed-in Google account when user chooses to keep guest data.
+     */
+    suspend fun migrateGuestDataToUser(targetUserId: String) = db.withTransaction {
+        if (targetUserId == UserScope.GUEST || targetUserId.isBlank()) return@withTransaction
+        db.walletDao().migrateUser(UserScope.GUEST, targetUserId)
+        db.transactionDao().migrateUser(UserScope.GUEST, targetUserId)
+        db.cashSourceDao().migrateUser(UserScope.GUEST, targetUserId)
+        db.cashEarningDao().migrateUser(UserScope.GUEST, targetUserId)
+        db.cashEarningPaymentDao().migrateUser(UserScope.GUEST, targetUserId)
+        db.incomeFolderDao().migrateUser(UserScope.GUEST, targetUserId)
+        db.earningDao().migrateUser(UserScope.GUEST, targetUserId)
+        db.earningPaymentDao().migrateUser(UserScope.GUEST, targetUserId)
+        db.expenseCategoryDao().migrateUser(UserScope.GUEST, targetUserId)
+        db.lendingDao().migrateUser(UserScope.GUEST, targetUserId)
+        db.lendingRepaymentDao().migrateUser(UserScope.GUEST, targetUserId)
+        db.borrowingDao().migrateUser(UserScope.GUEST, targetUserId)
+        db.borrowingRepaymentDao().migrateUser(UserScope.GUEST, targetUserId)
+        db.savingsGoalDao().migrateUser(UserScope.GUEST, targetUserId)
+        db.savingsTransactionDao().migrateUser(UserScope.GUEST, targetUserId)
+        db.budgetDao().migrateUser(UserScope.GUEST, targetUserId)
+        db.reminderDao().migrateUser(UserScope.GUEST, targetUserId)
+    }
+
+    // --- DEDICATED CASH SOURCES MANAGEMENT ---
+
+    suspend fun saveCashSource(source: CashSourceEntity): Long = db.withTransaction {
+        val uid = currentUserId
+        val now = System.currentTimeMillis()
+        val prepared = source.copy(
+            userId = uid,
+            updatedAt = now,
+            syncStatus = pendingStatusFor(uid),
+            version = if (source.id == 0L) 1 else source.version + 1
+        )
+        val rowId = if (prepared.id == 0L) db.cashSourceDao().insert(prepared)
+        else {
+            db.cashSourceDao().update(prepared)
+            prepared.id
+        }
+        enqueueIfCloudUser(uid, SyncCollections.CASH_SOURCES, prepared.syncId, rowId)
+        rowId
+    }
+
+    suspend fun reorderCashSources(sources: List<CashSourceEntity>) = db.withTransaction {
+        val uid = currentUserId
+        val now = System.currentTimeMillis()
+        sources.forEachIndexed { idx, src ->
+            val updated = src.copy(
+                sortOrder = idx,
+                updatedAt = now,
+                syncStatus = pendingStatusFor(uid),
+                version = src.version + 1
+            )
+            db.cashSourceDao().update(updated)
+            enqueueIfCloudUser(uid, SyncCollections.CASH_SOURCES, updated.syncId, updated.id)
+        }
+    }
+
+    suspend fun deleteCashSourceSafely(source: CashSourceEntity): Result<Unit> = db.withTransaction {
+        val count = db.cashSourceDao().countEarningsInSource(source.id)
+        if (count > 0) {
+            Result.failure(IllegalStateException("Cash source has $count earning records. Delete them first."))
+        } else {
+            val uid = currentUserId
+            val softDeleted = source.copy(
+                isDeleted = true,
+                updatedAt = System.currentTimeMillis(),
+                syncStatus = pendingStatusFor(uid),
+                version = source.version + 1
+            )
+            db.cashSourceDao().update(softDeleted)
+            enqueueIfCloudUser(uid, SyncCollections.CASH_SOURCES, softDeleted.syncId, softDeleted.id, SyncOperation.DELETE)
+            Result.success(Unit)
+        }
+    }
+
+    /**
+     * Records a new Cash Earning under a Cash Source.
+     * - PENDING / OVERDUE: increases Total Earnings & Pending Earnings ONLY. NEVER increases Available Wallet Balance.
+     * - RECEIVED: creates earning + 1 CashEarningPaymentEntity + 1 INCOME_RECEIVED Transaction -> credits wallet ONCE.
+     * - PARTIALLY_RECEIVED: credits wallet ONCE for initialPaidPaise ONLY.
+     */
+    suspend fun addCashEarning(
+        sourceId: Long,
+        personName: String,
+        customerName: String,
+        serviceDescription: String,
+        totalAmountPaise: Long,
+        initialPaidPaise: Long,
+        status: String,
+        destinationWalletId: Long?,
+        dateMillis: Long,
+        expectedPaymentDateMillis: Long?,
+        actualPaymentDateMillis: Long?,
+        paymentMethod: String,
+        notes: String
+    ): Result<Long> {
+        if (totalAmountPaise <= 0L) return Result.failure(IllegalArgumentException("Amount must be positive."))
+        val actualPaid = when (status) {
+            CashEarningStatus.RECEIVED -> totalAmountPaise
+            CashEarningStatus.PENDING, CashEarningStatus.OVERDUE -> 0L
+            CashEarningStatus.PARTIALLY_RECEIVED -> initialPaidPaise.coerceIn(0L, totalAmountPaise)
+            else -> 0L
+        }
+        if (actualPaid > 0L && destinationWalletId == null) {
+            return Result.failure(IllegalArgumentException("Please select a destination wallet."))
+        }
+        val derivedStatus = when {
+            actualPaid >= totalAmountPaise -> CashEarningStatus.RECEIVED
+            actualPaid > 0L -> CashEarningStatus.PARTIALLY_RECEIVED
+            status == CashEarningStatus.OVERDUE -> CashEarningStatus.OVERDUE
+            else -> CashEarningStatus.PENDING
+        }
+
+        return Result.success(
+            db.withTransaction {
+                val uid = currentUserId
+                val now = System.currentTimeMillis()
+                val syncState = pendingStatusFor(uid)
+                val cleanPerson = personName.trim().ifBlank { customerName.trim() }
+                val cleanCustomer = customerName.trim().ifBlank { cleanPerson }
+                val payDate = actualPaymentDateMillis ?: dateMillis
+
+                val earningEntity = CashEarningEntity(
+                    sourceId = sourceId,
+                    personName = cleanPerson,
+                    customerName = cleanCustomer,
+                    serviceDescription = serviceDescription.trim(),
+                    totalAmountPaise = totalAmountPaise,
+                    dateMillis = dateMillis,
+                    expectedPaymentDateMillis = expectedPaymentDateMillis,
+                    actualPaymentDateMillis = if (actualPaid > 0L) payDate else null,
+                    status = derivedStatus,
+                    destinationWalletId = if (actualPaid > 0L) destinationWalletId else null,
+                    paymentMethod = paymentMethod,
+                    notes = notes.trim(),
+                    createdAt = now,
+                    updatedAt = now,
+                    userId = uid,
+                    syncStatus = syncState
+                )
+                val earningId = db.cashEarningDao().insert(earningEntity)
+                enqueueIfCloudUser(uid, SyncCollections.CASH_EARNINGS, earningEntity.syncId, earningId)
+
+                if (actualPaid > 0L && destinationWalletId != null) {
+                    val sourceName = db.cashSourceDao().getById(sourceId)?.name ?: "Cash Source"
+                    val tx = TransactionEntity(
+                        type = TransactionType.INCOME_RECEIVED,
+                        amountPaise = actualPaid,
+                        dateMillis = payDate,
+                        walletId = destinationWalletId,
+                        cashSourceId = sourceId,
+                        referenceId = earningId,
+                        relatedPerson = cleanCustomer.ifBlank { cleanPerson },
+                        description = "$sourceName: ${serviceDescription.trim()}",
+                        notes = notes.trim(),
+                        paymentMethod = paymentMethod,
+                        createdAt = now,
+                        updatedAt = now,
+                        userId = uid,
+                        syncStatus = syncState
+                    )
+                    val txId = db.transactionDao().insert(tx)
+                    enqueueIfCloudUser(uid, SyncCollections.TRANSACTIONS, tx.syncId, txId)
+
+                    val payment = CashEarningPaymentEntity(
+                        cashEarningId = earningId,
+                        walletId = destinationWalletId,
+                        transactionId = txId,
+                        amountPaise = actualPaid,
+                        paymentDateMillis = payDate,
+                        paymentMethod = paymentMethod,
+                        notes = if (actualPaid < totalAmountPaise) "Initial partial payment" else "Received in full",
+                        createdAt = now,
+                        updatedAt = now,
+                        userId = uid,
+                        syncStatus = syncState
+                    )
+                    val payId = db.cashEarningPaymentDao().insert(payment)
+                    enqueueIfCloudUser(uid, SyncCollections.CASH_EARNING_PAYMENTS, payment.syncId, payId)
+                }
+
+                if (derivedStatus != CashEarningStatus.RECEIVED && expectedPaymentDateMillis != null) {
+                    db.reminderDao().insert(
+                        ReminderEntity(
+                            title = "Expected payment: ${cleanCustomer.ifBlank { serviceDescription.trim() }}",
+                            message = serviceDescription.trim(),
+                            type = "CASH_SOURCE_DUE",
+                            referenceId = earningId,
+                            dueDateMillis = expectedPaymentDateMillis,
+                            userId = uid
+                        )
+                    )
+                }
+                earningId
+            }
+        )
+    }
+
+    /**
+     * Records a full (MARK AS RECEIVED) or partial payment against a Cash Earning.
+     * Atomically:
+     * - Pending Earnings decreases by amountPaise
+     * - Received Earnings increases by amountPaise
+     * - Selected Wallet Balance increases by amountPaise EXACTLY ONCE
+     * - Total Earnings remains UNCHANGED
+     */
+    suspend fun recordCashEarningPayment(
+        cashEarningId: Long,
+        walletId: Long,
+        amountPaise: Long,
+        paymentDateMillis: Long,
+        paymentMethod: String,
+        notes: String
+    ): Result<Unit> {
+        if (amountPaise <= 0L) return Result.failure(IllegalArgumentException("Payment amount must be positive."))
+        return db.withTransaction {
+            val earning = db.cashEarningDao().getById(cashEarningId)
+                ?: return@withTransaction Result.failure(IllegalStateException("Cash earning record not found."))
+            val existingPaid = db.cashEarningPaymentDao().getByEarningId(cashEarningId).sumOf { it.amountPaise }
+            val remaining = (earning.totalAmountPaise - existingPaid).coerceAtLeast(0L)
+            if (remaining == 0L) {
+                return@withTransaction Result.failure(IllegalStateException("This earning is already fully received."))
+            }
+            if (amountPaise > remaining) {
+                return@withTransaction Result.failure(IllegalArgumentException("Payment exceeds remaining pending balance."))
+            }
+
+            val uid = currentUserId
+            val now = System.currentTimeMillis()
+            val syncState = pendingStatusFor(uid)
+            val sourceName = db.cashSourceDao().getById(earning.sourceId)?.name ?: "Cash Source"
+            val labelPerson = earning.customerName.ifBlank { earning.personName }
+
+            val tx = TransactionEntity(
+                type = TransactionType.INCOME_RECEIVED,
+                amountPaise = amountPaise,
+                dateMillis = paymentDateMillis,
+                walletId = walletId,
+                cashSourceId = earning.sourceId,
+                referenceId = cashEarningId,
+                relatedPerson = labelPerson,
+                description = "$sourceName payment: ${earning.serviceDescription}",
+                notes = notes.trim(),
+                paymentMethod = paymentMethod,
+                createdAt = now,
+                updatedAt = now,
+                userId = uid,
+                syncStatus = syncState
+            )
+            val txId = db.transactionDao().insert(tx)
+            enqueueIfCloudUser(uid, SyncCollections.TRANSACTIONS, tx.syncId, txId)
+
+            val payment = CashEarningPaymentEntity(
+                cashEarningId = cashEarningId,
+                walletId = walletId,
+                transactionId = txId,
+                amountPaise = amountPaise,
+                paymentDateMillis = paymentDateMillis,
+                paymentMethod = paymentMethod,
+                notes = notes.trim(),
+                createdAt = now,
+                updatedAt = now,
+                userId = uid,
+                syncStatus = syncState
+            )
+            val payId = db.cashEarningPaymentDao().insert(payment)
+            enqueueIfCloudUser(uid, SyncCollections.CASH_EARNING_PAYMENTS, payment.syncId, payId)
+
+            val newPaid = existingPaid + amountPaise
+            val newStatus = if (newPaid >= earning.totalAmountPaise) {
+                CashEarningStatus.RECEIVED
+            } else {
+                CashEarningStatus.PARTIALLY_RECEIVED
+            }
+            val updatedEarning = earning.copy(
+                status = newStatus,
+                actualPaymentDateMillis = paymentDateMillis,
+                destinationWalletId = walletId,
+                updatedAt = now,
+                syncStatus = syncState,
+                version = earning.version + 1
+            )
+            db.cashEarningDao().update(updatedEarning)
+            enqueueIfCloudUser(uid, SyncCollections.CASH_EARNINGS, updatedEarning.syncId, updatedEarning.id)
+            Result.success(Unit)
+        }
+    }
+
+    suspend fun deleteCashEarning(cashEarningId: Long) = db.withTransaction {
+        val uid = currentUserId
+        val now = System.currentTimeMillis()
+        val syncState = pendingStatusFor(uid)
+        val earning = db.cashEarningDao().getById(cashEarningId) ?: return@withTransaction
+        val payments = db.cashEarningPaymentDao().getByEarningId(cashEarningId)
+        payments.forEach { payment ->
+            db.transactionDao().getById(payment.transactionId)?.let { tx ->
+                val delTx = tx.copy(isDeleted = true, updatedAt = now, syncStatus = syncState, version = tx.version + 1)
+                db.transactionDao().update(delTx)
+                enqueueIfCloudUser(uid, SyncCollections.TRANSACTIONS, delTx.syncId, delTx.id, SyncOperation.DELETE)
+            }
+            val delPay = payment.copy(isDeleted = true, updatedAt = now, syncStatus = syncState, version = payment.version + 1)
+            db.cashEarningPaymentDao().update(delPay)
+            enqueueIfCloudUser(uid, SyncCollections.CASH_EARNING_PAYMENTS, delPay.syncId, delPay.id, SyncOperation.DELETE)
+        }
+        val delEarn = earning.copy(isDeleted = true, updatedAt = now, syncStatus = syncState, version = earning.version + 1)
+        db.cashEarningDao().update(delEarn)
+        enqueueIfCloudUser(uid, SyncCollections.CASH_EARNINGS, delEarn.syncId, delEarn.id, SyncOperation.DELETE)
+    }
 
     // --- WALLETS ---
 
     suspend fun saveWallet(wallet: WalletEntity): Long = db.withTransaction {
-        if (wallet.id == 0L) db.walletDao().insert(wallet)
+        val uid = currentUserId
+        val now = System.currentTimeMillis()
+        val prepared = wallet.copy(
+            userId = uid,
+            updatedAt = now,
+            syncStatus = pendingStatusFor(uid),
+            version = if (wallet.id == 0L) 1 else wallet.version + 1
+        )
+        val rowId = if (prepared.id == 0L) db.walletDao().insert(prepared)
         else {
-            db.walletDao().update(wallet)
-            wallet.id
+            db.walletDao().update(prepared)
+            prepared.id
         }
+        enqueueIfCloudUser(uid, SyncCollections.WALLETS, prepared.syncId, rowId)
+        rowId
     }
 
     suspend fun deleteWalletSafely(wallet: WalletEntity): Result<Unit> = db.withTransaction {
@@ -59,11 +446,14 @@ class WallettoRepository(private val db: WallettoDatabase) {
         if (txCount > 0) {
             Result.failure(IllegalStateException("Wallet has $txCount linked transactions. Archive or move them first."))
         } else {
-            val all = db.walletDao().getAllWalletsSync().filter { !it.isArchived }
+            val all = db.walletDao().getAllWalletsSync(currentUserId).filter { !it.isArchived }
             if (all.size <= 1) {
                 Result.failure(IllegalStateException("At least one active wallet is required."))
             } else {
-                db.walletDao().delete(wallet)
+                val uid = currentUserId
+                val del = wallet.copy(isDeleted = true, updatedAt = System.currentTimeMillis(), syncStatus = pendingStatusFor(uid), version = wallet.version + 1)
+                db.walletDao().update(del)
+                enqueueIfCloudUser(uid, SyncCollections.WALLETS, del.syncId, del.id, SyncOperation.DELETE)
                 Result.success(Unit)
             }
         }
@@ -85,36 +475,57 @@ class WallettoRepository(private val db: WallettoDatabase) {
         }
         return Result.success(
             db.withTransaction {
+                val uid = currentUserId
+                val now = System.currentTimeMillis()
                 val fromName = db.walletDao().getById(fromWalletId)?.name ?: "Wallet"
                 val toName = db.walletDao().getById(toWalletId)?.name ?: "Wallet"
-                db.transactionDao().insert(
-                    TransactionEntity(
-                        type = TransactionType.WALLET_TRANSFER,
-                        amountPaise = amountPaise,
-                        dateMillis = dateMillis,
-                        walletId = fromWalletId,
-                        targetWalletId = toWalletId,
-                        description = description.ifBlank { "Transfer: $fromName → $toName" },
-                        notes = notes
-                    )
+                val tx = TransactionEntity(
+                    type = TransactionType.WALLET_TRANSFER,
+                    amountPaise = amountPaise,
+                    dateMillis = dateMillis,
+                    walletId = fromWalletId,
+                    targetWalletId = toWalletId,
+                    description = description.ifBlank { "Transfer: $fromName → $toName" },
+                    notes = notes,
+                    createdAt = now,
+                    updatedAt = now,
+                    userId = uid,
+                    syncStatus = pendingStatusFor(uid)
                 )
+                val id = db.transactionDao().insert(tx)
+                enqueueIfCloudUser(uid, SyncCollections.TRANSACTIONS, tx.syncId, id)
+                id
             }
         )
     }
 
-    // --- INCOME FOLDERS & EARNINGS (WITH PENDING + PARTIAL PAYMENTS) ---
+    // --- INCOME FOLDERS & EARNINGS ---
 
     suspend fun saveIncomeFolder(folder: IncomeFolderEntity): Long = db.withTransaction {
-        if (folder.id == 0L) db.incomeFolderDao().insert(folder)
+        val uid = currentUserId
+        val now = System.currentTimeMillis()
+        val prepared = folder.copy(
+            userId = uid,
+            updatedAt = now,
+            syncStatus = pendingStatusFor(uid),
+            version = if (folder.id == 0L) 1 else folder.version + 1
+        )
+        val rowId = if (prepared.id == 0L) db.incomeFolderDao().insert(prepared)
         else {
-            db.incomeFolderDao().update(folder)
-            folder.id
+            db.incomeFolderDao().update(prepared)
+            prepared.id
         }
+        enqueueIfCloudUser(uid, SyncCollections.INCOME_FOLDERS, prepared.syncId, rowId)
+        rowId
     }
 
     suspend fun reorderIncomeFolders(folders: List<IncomeFolderEntity>) = db.withTransaction {
+        val uid = currentUserId
+        val now = System.currentTimeMillis()
         folders.forEachIndexed { idx, folder ->
-            db.incomeFolderDao().update(folder.copy(sortOrder = idx))
+            val updated = folder.copy(sortOrder = idx, updatedAt = now, syncStatus = pendingStatusFor(uid), version = folder.version + 1)
+            db.incomeFolderDao().update(updated)
+            enqueueIfCloudUser(uid, SyncCollections.INCOME_FOLDERS, updated.syncId, updated.id)
         }
     }
 
@@ -123,17 +534,14 @@ class WallettoRepository(private val db: WallettoDatabase) {
         if (count > 0) {
             Result.failure(IllegalStateException("Folder has $count earning records. Delete or move them before removing the folder."))
         } else {
-            db.incomeFolderDao().delete(folder)
+            val uid = currentUserId
+            val del = folder.copy(isDeleted = true, updatedAt = System.currentTimeMillis(), syncStatus = pendingStatusFor(uid), version = folder.version + 1)
+            db.incomeFolderDao().update(del)
+            enqueueIfCloudUser(uid, SyncCollections.INCOME_FOLDERS, del.syncId, del.id, SyncOperation.DELETE)
             Result.success(Unit)
         }
     }
 
-    /**
-     * Records a new Earning inside an Income Folder.
-     * - RECEIVED: creates earning + full EarningPayment + INCOME_RECEIVED transaction -> increases wallet balance.
-     * - PENDING: creates earning ONLY -> increases Total Earnings & Pending Earnings, does NOT affect wallet balance.
-     * - PARTIALLY_RECEIVED: creates earning + initial EarningPayment + INCOME_RECEIVED transaction for initialPaidPaise ONLY.
-     */
     suspend fun addEarning(
         folderId: Long,
         customerName: String,
@@ -166,54 +574,64 @@ class WallettoRepository(private val db: WallettoDatabase) {
 
         return Result.success(
             db.withTransaction {
+                val uid = currentUserId
                 val now = System.currentTimeMillis()
-                val earningId = db.earningDao().insert(
-                    EarningEntity(
-                        folderId = folderId,
-                        customerName = customerName.trim(),
-                        serviceDescription = serviceDescription.trim(),
-                        totalAmountPaise = totalAmountPaise,
-                        dateMillis = dateMillis,
-                        expectedPaymentDateMillis = expectedPaymentDateMillis,
-                        status = derivedStatus,
-                        paymentMethod = paymentMethod,
-                        notes = notes.trim(),
-                        attachmentUri = attachmentUri,
-                        createdAt = now,
-                        updatedAt = now
-                    )
+                val syncState = pendingStatusFor(uid)
+                val earningEntity = EarningEntity(
+                    folderId = folderId,
+                    customerName = customerName.trim(),
+                    serviceDescription = serviceDescription.trim(),
+                    totalAmountPaise = totalAmountPaise,
+                    dateMillis = dateMillis,
+                    expectedPaymentDateMillis = expectedPaymentDateMillis,
+                    status = derivedStatus,
+                    paymentMethod = paymentMethod,
+                    notes = notes.trim(),
+                    attachmentUri = attachmentUri,
+                    createdAt = now,
+                    updatedAt = now,
+                    userId = uid,
+                    syncStatus = syncState
                 )
+                val earningId = db.earningDao().insert(earningEntity)
+                enqueueIfCloudUser(uid, SyncCollections.EARNINGS, earningEntity.syncId, earningId)
                 if (actualPaid > 0L && walletId != null) {
                     val folderName = db.incomeFolderDao().getById(folderId)?.name ?: "Income"
-                    val txId = db.transactionDao().insert(
-                        TransactionEntity(
-                            type = TransactionType.INCOME_RECEIVED,
-                            amountPaise = actualPaid,
-                            dateMillis = dateMillis,
-                            walletId = walletId,
-                            folderId = folderId,
-                            referenceId = earningId,
-                            relatedPerson = customerName.trim(),
-                            description = serviceDescription.trim().ifBlank { "$folderName earning" },
-                            notes = notes.trim(),
-                            paymentMethod = paymentMethod,
-                            attachmentUri = attachmentUri,
-                            createdAt = now,
-                            updatedAt = now
-                        )
+                    val tx = TransactionEntity(
+                        type = TransactionType.INCOME_RECEIVED,
+                        amountPaise = actualPaid,
+                        dateMillis = dateMillis,
+                        walletId = walletId,
+                        folderId = folderId,
+                        referenceId = earningId,
+                        relatedPerson = customerName.trim(),
+                        description = serviceDescription.trim().ifBlank { "$folderName earning" },
+                        notes = notes.trim(),
+                        paymentMethod = paymentMethod,
+                        attachmentUri = attachmentUri,
+                        createdAt = now,
+                        updatedAt = now,
+                        userId = uid,
+                        syncStatus = syncState
                     )
-                    db.earningPaymentDao().insert(
-                        EarningPaymentEntity(
-                            earningId = earningId,
-                            walletId = walletId,
-                            transactionId = txId,
-                            amountPaise = actualPaid,
-                            dateMillis = dateMillis,
-                            paymentMethod = paymentMethod,
-                            notes = if (actualPaid < totalAmountPaise) "Initial partial payment" else "Full payment",
-                            createdAt = now
-                        )
+                    val txId = db.transactionDao().insert(tx)
+                    enqueueIfCloudUser(uid, SyncCollections.TRANSACTIONS, tx.syncId, txId)
+
+                    val ep = EarningPaymentEntity(
+                        earningId = earningId,
+                        walletId = walletId,
+                        transactionId = txId,
+                        amountPaise = actualPaid,
+                        dateMillis = dateMillis,
+                        paymentMethod = paymentMethod,
+                        notes = if (actualPaid < totalAmountPaise) "Initial partial payment" else "Full payment",
+                        createdAt = now,
+                        updatedAt = now,
+                        userId = uid,
+                        syncStatus = syncState
                     )
+                    val epId = db.earningPaymentDao().insert(ep)
+                    enqueueIfCloudUser(uid, SyncCollections.EARNING_PAYMENTS, ep.syncId, epId)
                 }
                 if (derivedStatus != EarningStatus.RECEIVED && expectedPaymentDateMillis != null) {
                     db.reminderDao().insert(
@@ -222,7 +640,8 @@ class WallettoRepository(private val db: WallettoDatabase) {
                             message = serviceDescription.trim(),
                             type = "PENDING_EARNING",
                             referenceId = earningId,
-                            dueDateMillis = expectedPaymentDateMillis
+                            dueDateMillis = expectedPaymentDateMillis,
+                            userId = uid
                         )
                     )
                 }
@@ -231,10 +650,6 @@ class WallettoRepository(private val db: WallettoDatabase) {
         )
     }
 
-    /**
-     * Records a subsequent partial or full payment against an existing pending/partial earning.
-     * Atomically creates EarningPayment + INCOME_RECEIVED transaction and updates earning status.
-     */
     suspend fun recordEarningPayment(
         earningId: Long,
         walletId: Long,
@@ -253,73 +668,119 @@ class WallettoRepository(private val db: WallettoDatabase) {
                 return@withTransaction Result.failure(IllegalArgumentException("Payment exceeds remaining pending amount."))
             }
 
+            val uid = currentUserId
             val now = System.currentTimeMillis()
-            val txId = db.transactionDao().insert(
-                TransactionEntity(
-                    type = TransactionType.INCOME_RECEIVED,
-                    amountPaise = amountPaise,
-                    dateMillis = dateMillis,
-                    walletId = walletId,
-                    folderId = earning.folderId,
-                    referenceId = earningId,
-                    relatedPerson = earning.customerName,
-                    description = "Payment: ${earning.serviceDescription}",
-                    notes = notes.trim(),
-                    paymentMethod = paymentMethod,
-                    createdAt = now,
-                    updatedAt = now
-                )
+            val syncState = pendingStatusFor(uid)
+            val tx = TransactionEntity(
+                type = TransactionType.INCOME_RECEIVED,
+                amountPaise = amountPaise,
+                dateMillis = dateMillis,
+                walletId = walletId,
+                folderId = earning.folderId,
+                referenceId = earningId,
+                relatedPerson = earning.customerName,
+                description = "Payment: ${earning.serviceDescription}",
+                notes = notes.trim(),
+                paymentMethod = paymentMethod,
+                createdAt = now,
+                updatedAt = now,
+                userId = uid,
+                syncStatus = syncState
             )
-            db.earningPaymentDao().insert(
-                EarningPaymentEntity(
-                    earningId = earningId,
-                    walletId = walletId,
-                    transactionId = txId,
-                    amountPaise = amountPaise,
-                    dateMillis = dateMillis,
-                    paymentMethod = paymentMethod,
-                    notes = notes.trim(),
-                    createdAt = now
-                )
+            val txId = db.transactionDao().insert(tx)
+            enqueueIfCloudUser(uid, SyncCollections.TRANSACTIONS, tx.syncId, txId)
+
+            val ep = EarningPaymentEntity(
+                earningId = earningId,
+                walletId = walletId,
+                transactionId = txId,
+                amountPaise = amountPaise,
+                dateMillis = dateMillis,
+                paymentMethod = paymentMethod,
+                notes = notes.trim(),
+                createdAt = now,
+                updatedAt = now,
+                userId = uid,
+                syncStatus = syncState
             )
+            val epId = db.earningPaymentDao().insert(ep)
+            enqueueIfCloudUser(uid, SyncCollections.EARNING_PAYMENTS, ep.syncId, epId)
+
             val newPaid = existingPaid + amountPaise
             val newStatus = if (newPaid >= earning.totalAmountPaise) EarningStatus.RECEIVED else EarningStatus.PARTIALLY_RECEIVED
-            db.earningDao().update(earning.copy(status = newStatus, updatedAt = now))
+            val updated = earning.copy(status = newStatus, updatedAt = now, syncStatus = syncState, version = earning.version + 1)
+            db.earningDao().update(updated)
+            enqueueIfCloudUser(uid, SyncCollections.EARNINGS, updated.syncId, updated.id)
             Result.success(Unit)
         }
     }
 
     suspend fun updateEarningMetadata(earning: EarningEntity) = db.withTransaction {
+        val uid = currentUserId
         val existingPaid = db.earningPaymentDao().getByEarningId(earning.id).sumOf { it.amountPaise }
         val derivedStatus = when {
             existingPaid >= earning.totalAmountPaise -> EarningStatus.RECEIVED
             existingPaid > 0L -> EarningStatus.PARTIALLY_RECEIVED
             else -> EarningStatus.PENDING
         }
-        db.earningDao().update(earning.copy(status = derivedStatus, updatedAt = System.currentTimeMillis()))
+        val updated = earning.copy(
+            status = derivedStatus,
+            updatedAt = System.currentTimeMillis(),
+            syncStatus = pendingStatusFor(uid),
+            version = earning.version + 1
+        )
+        db.earningDao().update(updated)
+        enqueueIfCloudUser(uid, SyncCollections.EARNINGS, updated.syncId, updated.id)
     }
 
     suspend fun deleteEarning(earningId: Long) = db.withTransaction {
+        val uid = currentUserId
+        val now = System.currentTimeMillis()
+        val syncState = pendingStatusFor(uid)
+        val earning = db.earningDao().getById(earningId) ?: return@withTransaction
         val payments = db.earningPaymentDao().getByEarningId(earningId)
         payments.forEach { payment ->
-            db.transactionDao().deleteById(payment.transactionId)
+            db.transactionDao().getById(payment.transactionId)?.let { tx ->
+                val delTx = tx.copy(isDeleted = true, updatedAt = now, syncStatus = syncState, version = tx.version + 1)
+                db.transactionDao().update(delTx)
+                enqueueIfCloudUser(uid, SyncCollections.TRANSACTIONS, delTx.syncId, delTx.id, SyncOperation.DELETE)
+            }
+            val delP = payment.copy(isDeleted = true, updatedAt = now, syncStatus = syncState, version = payment.version + 1)
+            db.earningPaymentDao().update(delP)
+            enqueueIfCloudUser(uid, SyncCollections.EARNING_PAYMENTS, delP.syncId, delP.id, SyncOperation.DELETE)
         }
-        db.earningDao().deleteById(earningId)
+        val delE = earning.copy(isDeleted = true, updatedAt = now, syncStatus = syncState, version = earning.version + 1)
+        db.earningDao().update(delE)
+        enqueueIfCloudUser(uid, SyncCollections.EARNINGS, delE.syncId, delE.id, SyncOperation.DELETE)
     }
 
     // --- EXPENSE CATEGORIES & EXPENSES ---
 
     suspend fun saveExpenseCategory(category: ExpenseCategoryEntity): Long = db.withTransaction {
-        if (category.id == 0L) db.expenseCategoryDao().insert(category)
+        val uid = currentUserId
+        val now = System.currentTimeMillis()
+        val prepared = category.copy(
+            userId = uid,
+            updatedAt = now,
+            syncStatus = pendingStatusFor(uid),
+            version = if (category.id == 0L) 1 else category.version + 1
+        )
+        val id = if (prepared.id == 0L) db.expenseCategoryDao().insert(prepared)
         else {
-            db.expenseCategoryDao().update(category)
-            category.id
+            db.expenseCategoryDao().update(prepared)
+            prepared.id
         }
+        enqueueIfCloudUser(uid, SyncCollections.EXPENSE_CATEGORIES, prepared.syncId, id)
+        id
     }
 
     suspend fun reorderExpenseCategories(categories: List<ExpenseCategoryEntity>) = db.withTransaction {
+        val uid = currentUserId
+        val now = System.currentTimeMillis()
         categories.forEachIndexed { index, cat ->
-            db.expenseCategoryDao().update(cat.copy(sortOrder = index))
+            val u = cat.copy(sortOrder = index, updatedAt = now, syncStatus = pendingStatusFor(uid), version = cat.version + 1)
+            db.expenseCategoryDao().update(u)
+            enqueueIfCloudUser(uid, SyncCollections.EXPENSE_CATEGORIES, u.syncId, u.id)
         }
     }
 
@@ -336,7 +797,10 @@ class WallettoRepository(private val db: WallettoDatabase) {
         if (count > 0 && reassignToCategoryId != null) {
             db.transactionDao().reassignCategory(category.id, reassignToCategoryId)
         }
-        db.expenseCategoryDao().delete(category)
+        val uid = currentUserId
+        val del = category.copy(isDeleted = true, updatedAt = System.currentTimeMillis(), syncStatus = pendingStatusFor(uid), version = category.version + 1)
+        db.expenseCategoryDao().update(del)
+        enqueueIfCloudUser(uid, SyncCollections.EXPENSE_CATEGORIES, del.syncId, del.id, SyncOperation.DELETE)
         Result.success(Unit)
     }
 
@@ -354,33 +818,37 @@ class WallettoRepository(private val db: WallettoDatabase) {
         if (amountPaise <= 0L) return Result.failure(IllegalArgumentException("Expense amount must be positive."))
         return Result.success(
             db.withTransaction {
+                val uid = currentUserId
                 val now = System.currentTimeMillis()
-                db.transactionDao().insert(
-                    TransactionEntity(
-                        type = TransactionType.EXPENSE,
-                        amountPaise = amountPaise,
-                        dateMillis = dateMillis,
-                        walletId = walletId,
-                        categoryId = categoryId,
-                        description = title.trim().ifBlank { description.trim().ifBlank { "Expense" } },
-                        notes = buildString {
-                            if (description.isNotBlank() && description != title) append(description.trim())
-                            if (notes.isNotBlank()) {
-                                if (isNotEmpty()) append(" • ")
-                                append(notes.trim())
-                            }
-                        },
-                        paymentMethod = paymentMethod,
-                        attachmentUri = receiptUri,
-                        createdAt = now,
-                        updatedAt = now
-                    )
+                val tx = TransactionEntity(
+                    type = TransactionType.EXPENSE,
+                    amountPaise = amountPaise,
+                    dateMillis = dateMillis,
+                    walletId = walletId,
+                    categoryId = categoryId,
+                    description = title.trim().ifBlank { description.trim().ifBlank { "Expense" } },
+                    notes = buildString {
+                        if (description.isNotBlank() && description != title) append(description.trim())
+                        if (notes.isNotBlank()) {
+                            if (isNotEmpty()) append(" • ")
+                            append(notes.trim())
+                        }
+                    },
+                    paymentMethod = paymentMethod,
+                    attachmentUri = receiptUri,
+                    createdAt = now,
+                    updatedAt = now,
+                    userId = uid,
+                    syncStatus = pendingStatusFor(uid)
                 )
+                val id = db.transactionDao().insert(tx)
+                enqueueIfCloudUser(uid, SyncCollections.TRANSACTIONS, tx.syncId, id)
+                id
             }
         )
     }
 
-    // --- LENDING (MONEY I LENT) ---
+    // --- LENDING ---
 
     suspend fun addLending(
         personName: String,
@@ -395,37 +863,42 @@ class WallettoRepository(private val db: WallettoDatabase) {
         if (personName.isBlank()) return Result.failure(IllegalArgumentException("Person name is required."))
         return Result.success(
             db.withTransaction {
+                val uid = currentUserId
                 val now = System.currentTimeMillis()
-                val txId = db.transactionDao().insert(
-                    TransactionEntity(
-                        type = TransactionType.LENDING_GIVEN,
-                        amountPaise = amountPaise,
-                        dateMillis = lendingDateMillis,
-                        walletId = walletId,
-                        relatedPerson = personName.trim(),
-                        description = description.trim().ifBlank { "Lent to ${personName.trim()}" },
-                        notes = notes.trim(),
-                        createdAt = now,
-                        updatedAt = now
-                    )
+                val syncState = pendingStatusFor(uid)
+                val tx = TransactionEntity(
+                    type = TransactionType.LENDING_GIVEN,
+                    amountPaise = amountPaise,
+                    dateMillis = lendingDateMillis,
+                    walletId = walletId,
+                    relatedPerson = personName.trim(),
+                    description = description.trim().ifBlank { "Lent to ${personName.trim()}" },
+                    notes = notes.trim(),
+                    createdAt = now,
+                    updatedAt = now,
+                    userId = uid,
+                    syncStatus = syncState
                 )
-                val lendingId = db.lendingDao().insert(
-                    LendingEntity(
-                        personName = personName.trim(),
-                        amountPaise = amountPaise,
-                        walletId = walletId,
-                        transactionId = txId,
-                        lendingDateMillis = lendingDateMillis,
-                        expectedReturnDateMillis = expectedReturnDateMillis,
-                        description = description.trim(),
-                        notes = notes.trim(),
-                        createdAt = now,
-                        updatedAt = now
-                    )
+                val txId = db.transactionDao().insert(tx)
+                val lending = LendingEntity(
+                    personName = personName.trim(),
+                    amountPaise = amountPaise,
+                    walletId = walletId,
+                    transactionId = txId,
+                    lendingDateMillis = lendingDateMillis,
+                    expectedReturnDateMillis = expectedReturnDateMillis,
+                    description = description.trim(),
+                    notes = notes.trim(),
+                    createdAt = now,
+                    updatedAt = now,
+                    userId = uid,
+                    syncStatus = syncState
                 )
-                db.transactionDao().getById(txId)?.let {
-                    db.transactionDao().update(it.copy(referenceId = lendingId))
-                }
+                val lendingId = db.lendingDao().insert(lending)
+                val linkedTx = tx.copy(id = txId, referenceId = lendingId)
+                db.transactionDao().update(linkedTx)
+                enqueueIfCloudUser(uid, SyncCollections.TRANSACTIONS, linkedTx.syncId, txId)
+                enqueueIfCloudUser(uid, SyncCollections.LENDINGS, lending.syncId, lendingId)
                 if (expectedReturnDateMillis != null) {
                     db.reminderDao().insert(
                         ReminderEntity(
@@ -433,7 +906,8 @@ class WallettoRepository(private val db: WallettoDatabase) {
                             message = description.trim(),
                             type = "LENDING_DUE",
                             referenceId = lendingId,
-                            dueDateMillis = expectedReturnDateMillis
+                            dueDateMillis = expectedReturnDateMillis,
+                            userId = uid
                         )
                     )
                 }
@@ -458,45 +932,71 @@ class WallettoRepository(private val db: WallettoDatabase) {
             if (amountPaise > remaining) {
                 return@withTransaction Result.failure(IllegalArgumentException("Repayment exceeds remaining receivable."))
             }
+            val uid = currentUserId
             val now = System.currentTimeMillis()
-            val txId = db.transactionDao().insert(
-                TransactionEntity(
-                    type = TransactionType.LENDING_REPAYMENT,
-                    amountPaise = amountPaise,
-                    dateMillis = dateMillis,
-                    walletId = walletId,
-                    referenceId = lendingId,
-                    relatedPerson = lending.personName,
-                    description = "Repayment from ${lending.personName}",
-                    notes = notes.trim(),
-                    createdAt = now,
-                    updatedAt = now
-                )
+            val syncState = pendingStatusFor(uid)
+            val tx = TransactionEntity(
+                type = TransactionType.LENDING_REPAYMENT,
+                amountPaise = amountPaise,
+                dateMillis = dateMillis,
+                walletId = walletId,
+                referenceId = lendingId,
+                relatedPerson = lending.personName,
+                description = "Repayment from ${lending.personName}",
+                notes = notes.trim(),
+                createdAt = now,
+                updatedAt = now,
+                userId = uid,
+                syncStatus = syncState
             )
-            db.lendingRepaymentDao().insert(
-                LendingRepaymentEntity(
-                    lendingId = lendingId,
-                    walletId = walletId,
-                    transactionId = txId,
-                    amountPaise = amountPaise,
-                    dateMillis = dateMillis,
-                    notes = notes.trim(),
-                    createdAt = now
-                )
+            val txId = db.transactionDao().insert(tx)
+            enqueueIfCloudUser(uid, SyncCollections.TRANSACTIONS, tx.syncId, txId)
+
+            val rep = LendingRepaymentEntity(
+                lendingId = lendingId,
+                walletId = walletId,
+                transactionId = txId,
+                amountPaise = amountPaise,
+                dateMillis = dateMillis,
+                notes = notes.trim(),
+                createdAt = now,
+                updatedAt = now,
+                userId = uid,
+                syncStatus = syncState
             )
+            val repId = db.lendingRepaymentDao().insert(rep)
+            enqueueIfCloudUser(uid, SyncCollections.LENDING_REPAYMENTS, rep.syncId, repId)
             Result.success(Unit)
         }
     }
 
     suspend fun deleteLending(lendingId: Long) = db.withTransaction {
+        val uid = currentUserId
+        val now = System.currentTimeMillis()
+        val syncState = pendingStatusFor(uid)
         val lending = db.lendingDao().getById(lendingId) ?: return@withTransaction
         val repayments = db.lendingRepaymentDao().getByLendingId(lendingId)
-        repayments.forEach { db.transactionDao().deleteById(it.transactionId) }
-        db.transactionDao().deleteById(lending.transactionId)
-        db.lendingDao().deleteById(lendingId)
+        repayments.forEach { rep ->
+            db.transactionDao().getById(rep.transactionId)?.let { tx ->
+                val d = tx.copy(isDeleted = true, updatedAt = now, syncStatus = syncState, version = tx.version + 1)
+                db.transactionDao().update(d)
+                enqueueIfCloudUser(uid, SyncCollections.TRANSACTIONS, d.syncId, d.id, SyncOperation.DELETE)
+            }
+            val dr = rep.copy(isDeleted = true, updatedAt = now, syncStatus = syncState, version = rep.version + 1)
+            db.lendingRepaymentDao().update(dr)
+            enqueueIfCloudUser(uid, SyncCollections.LENDING_REPAYMENTS, dr.syncId, dr.id, SyncOperation.DELETE)
+        }
+        db.transactionDao().getById(lending.transactionId)?.let { tx ->
+            val d = tx.copy(isDeleted = true, updatedAt = now, syncStatus = syncState, version = tx.version + 1)
+            db.transactionDao().update(d)
+            enqueueIfCloudUser(uid, SyncCollections.TRANSACTIONS, d.syncId, d.id, SyncOperation.DELETE)
+        }
+        val dl = lending.copy(isDeleted = true, updatedAt = now, syncStatus = syncState, version = lending.version + 1)
+        db.lendingDao().update(dl)
+        enqueueIfCloudUser(uid, SyncCollections.LENDINGS, dl.syncId, dl.id, SyncOperation.DELETE)
     }
 
-    // --- BORROWING (MONEY I BORROWED) ---
+    // --- BORROWING ---
 
     suspend fun addBorrowing(
         lenderName: String,
@@ -511,37 +1011,42 @@ class WallettoRepository(private val db: WallettoDatabase) {
         if (lenderName.isBlank()) return Result.failure(IllegalArgumentException("Lender name is required."))
         return Result.success(
             db.withTransaction {
+                val uid = currentUserId
                 val now = System.currentTimeMillis()
-                val txId = db.transactionDao().insert(
-                    TransactionEntity(
-                        type = TransactionType.BORROWING_RECEIVED,
-                        amountPaise = amountPaise,
-                        dateMillis = borrowingDateMillis,
-                        walletId = walletId,
-                        relatedPerson = lenderName.trim(),
-                        description = description.trim().ifBlank { "Borrowed from ${lenderName.trim()}" },
-                        notes = notes.trim(),
-                        createdAt = now,
-                        updatedAt = now
-                    )
+                val syncState = pendingStatusFor(uid)
+                val tx = TransactionEntity(
+                    type = TransactionType.BORROWING_RECEIVED,
+                    amountPaise = amountPaise,
+                    dateMillis = borrowingDateMillis,
+                    walletId = walletId,
+                    relatedPerson = lenderName.trim(),
+                    description = description.trim().ifBlank { "Borrowed from ${lenderName.trim()}" },
+                    notes = notes.trim(),
+                    createdAt = now,
+                    updatedAt = now,
+                    userId = uid,
+                    syncStatus = syncState
                 )
-                val borrowingId = db.borrowingDao().insert(
-                    BorrowingEntity(
-                        lenderName = lenderName.trim(),
-                        amountPaise = amountPaise,
-                        walletId = walletId,
-                        transactionId = txId,
-                        borrowingDateMillis = borrowingDateMillis,
-                        expectedRepaymentDateMillis = expectedRepaymentDateMillis,
-                        description = description.trim(),
-                        notes = notes.trim(),
-                        createdAt = now,
-                        updatedAt = now
-                    )
+                val txId = db.transactionDao().insert(tx)
+                val borrowing = BorrowingEntity(
+                    lenderName = lenderName.trim(),
+                    amountPaise = amountPaise,
+                    walletId = walletId,
+                    transactionId = txId,
+                    borrowingDateMillis = borrowingDateMillis,
+                    expectedRepaymentDateMillis = expectedRepaymentDateMillis,
+                    description = description.trim(),
+                    notes = notes.trim(),
+                    createdAt = now,
+                    updatedAt = now,
+                    userId = uid,
+                    syncStatus = syncState
                 )
-                db.transactionDao().getById(txId)?.let {
-                    db.transactionDao().update(it.copy(referenceId = borrowingId))
-                }
+                val borrowingId = db.borrowingDao().insert(borrowing)
+                val linkedTx = tx.copy(id = txId, referenceId = borrowingId)
+                db.transactionDao().update(linkedTx)
+                enqueueIfCloudUser(uid, SyncCollections.TRANSACTIONS, linkedTx.syncId, txId)
+                enqueueIfCloudUser(uid, SyncCollections.BORROWINGS, borrowing.syncId, borrowingId)
                 if (expectedRepaymentDateMillis != null) {
                     db.reminderDao().insert(
                         ReminderEntity(
@@ -549,7 +1054,8 @@ class WallettoRepository(private val db: WallettoDatabase) {
                             message = description.trim(),
                             type = "BORROWING_DUE",
                             referenceId = borrowingId,
-                            dueDateMillis = expectedRepaymentDateMillis
+                            dueDateMillis = expectedRepaymentDateMillis,
+                            userId = uid
                         )
                     )
                 }
@@ -574,45 +1080,71 @@ class WallettoRepository(private val db: WallettoDatabase) {
             if (amountPaise > remaining) {
                 return@withTransaction Result.failure(IllegalArgumentException("Repayment exceeds remaining debt."))
             }
+            val uid = currentUserId
             val now = System.currentTimeMillis()
-            val txId = db.transactionDao().insert(
-                TransactionEntity(
-                    type = TransactionType.BORROWING_REPAYMENT,
-                    amountPaise = amountPaise,
-                    dateMillis = dateMillis,
-                    walletId = walletId,
-                    referenceId = borrowingId,
-                    relatedPerson = borrowing.lenderName,
-                    description = "Repaid ${borrowing.lenderName}",
-                    notes = notes.trim(),
-                    createdAt = now,
-                    updatedAt = now
-                )
+            val syncState = pendingStatusFor(uid)
+            val tx = TransactionEntity(
+                type = TransactionType.BORROWING_REPAYMENT,
+                amountPaise = amountPaise,
+                dateMillis = dateMillis,
+                walletId = walletId,
+                referenceId = borrowingId,
+                relatedPerson = borrowing.lenderName,
+                description = "Repaid ${borrowing.lenderName}",
+                notes = notes.trim(),
+                createdAt = now,
+                updatedAt = now,
+                userId = uid,
+                syncStatus = syncState
             )
-            db.borrowingRepaymentDao().insert(
-                BorrowingRepaymentEntity(
-                    borrowingId = borrowingId,
-                    walletId = walletId,
-                    transactionId = txId,
-                    amountPaise = amountPaise,
-                    dateMillis = dateMillis,
-                    notes = notes.trim(),
-                    createdAt = now
-                )
+            val txId = db.transactionDao().insert(tx)
+            enqueueIfCloudUser(uid, SyncCollections.TRANSACTIONS, tx.syncId, txId)
+
+            val rep = BorrowingRepaymentEntity(
+                borrowingId = borrowingId,
+                walletId = walletId,
+                transactionId = txId,
+                amountPaise = amountPaise,
+                dateMillis = dateMillis,
+                notes = notes.trim(),
+                createdAt = now,
+                updatedAt = now,
+                userId = uid,
+                syncStatus = syncState
             )
+            val repId = db.borrowingRepaymentDao().insert(rep)
+            enqueueIfCloudUser(uid, SyncCollections.BORROWING_REPAYMENTS, rep.syncId, repId)
             Result.success(Unit)
         }
     }
 
     suspend fun deleteBorrowing(borrowingId: Long) = db.withTransaction {
+        val uid = currentUserId
+        val now = System.currentTimeMillis()
+        val syncState = pendingStatusFor(uid)
         val borrowing = db.borrowingDao().getById(borrowingId) ?: return@withTransaction
         val repayments = db.borrowingRepaymentDao().getByBorrowingId(borrowingId)
-        repayments.forEach { db.transactionDao().deleteById(it.transactionId) }
-        db.transactionDao().deleteById(borrowing.transactionId)
-        db.borrowingDao().deleteById(borrowingId)
+        repayments.forEach { rep ->
+            db.transactionDao().getById(rep.transactionId)?.let { tx ->
+                val d = tx.copy(isDeleted = true, updatedAt = now, syncStatus = syncState, version = tx.version + 1)
+                db.transactionDao().update(d)
+                enqueueIfCloudUser(uid, SyncCollections.TRANSACTIONS, d.syncId, d.id, SyncOperation.DELETE)
+            }
+            val dr = rep.copy(isDeleted = true, updatedAt = now, syncStatus = syncState, version = rep.version + 1)
+            db.borrowingRepaymentDao().update(dr)
+            enqueueIfCloudUser(uid, SyncCollections.BORROWING_REPAYMENTS, dr.syncId, dr.id, SyncOperation.DELETE)
+        }
+        db.transactionDao().getById(borrowing.transactionId)?.let { tx ->
+            val d = tx.copy(isDeleted = true, updatedAt = now, syncStatus = syncState, version = tx.version + 1)
+            db.transactionDao().update(d)
+            enqueueIfCloudUser(uid, SyncCollections.TRANSACTIONS, d.syncId, d.id, SyncOperation.DELETE)
+        }
+        val dbDel = borrowing.copy(isDeleted = true, updatedAt = now, syncStatus = syncState, version = borrowing.version + 1)
+        db.borrowingDao().update(dbDel)
+        enqueueIfCloudUser(uid, SyncCollections.BORROWINGS, dbDel.syncId, dbDel.id, SyncOperation.DELETE)
     }
 
-    // --- SAVINGS GOALS & INTERNAL TRANSFERS ---
+    // --- SAVINGS GOALS ---
 
     suspend fun createSavingsGoal(
         goal: SavingsGoalEntity,
@@ -623,7 +1155,11 @@ class WallettoRepository(private val db: WallettoDatabase) {
         if (goal.targetAmountPaise <= 0L) return Result.failure(IllegalArgumentException("Target amount must be positive."))
         return Result.success(
             db.withTransaction {
-                val goalId = db.savingsGoalDao().insert(goal)
+                val uid = currentUserId
+                val now = System.currentTimeMillis()
+                val prepared = goal.copy(userId = uid, updatedAt = now, syncStatus = pendingStatusFor(uid))
+                val goalId = db.savingsGoalDao().insert(prepared)
+                enqueueIfCloudUser(uid, SyncCollections.SAVINGS_GOALS, prepared.syncId, goalId)
                 if (initialContributionPaise > 0L && sourceWalletId != null) {
                     insertSavingsTransferInternal(
                         goalId = goalId,
@@ -641,7 +1177,10 @@ class WallettoRepository(private val db: WallettoDatabase) {
     }
 
     suspend fun updateSavingsGoal(goal: SavingsGoalEntity) = db.withTransaction {
-        db.savingsGoalDao().update(goal)
+        val uid = currentUserId
+        val updated = goal.copy(updatedAt = System.currentTimeMillis(), syncStatus = pendingStatusFor(uid), version = goal.version + 1)
+        db.savingsGoalDao().update(updated)
+        enqueueIfCloudUser(uid, SyncCollections.SAVINGS_GOALS, updated.syncId, updated.id)
     }
 
     suspend fun addSavingsContribution(
@@ -708,80 +1247,133 @@ class WallettoRepository(private val db: WallettoDatabase) {
         dateMillis: Long,
         description: String
     ) {
+        val uid = currentUserId
         val now = System.currentTimeMillis()
+        val syncState = pendingStatusFor(uid)
         val txType = if (type == SavingsTxType.CONTRIBUTION) {
             TransactionType.SAVINGS_CONTRIBUTION
         } else {
             TransactionType.SAVINGS_WITHDRAWAL
         }
-        val txId = db.transactionDao().insert(
-            TransactionEntity(
-                type = txType,
-                amountPaise = amountPaise,
-                dateMillis = dateMillis,
-                walletId = walletId,
-                referenceId = goalId,
-                description = description.ifBlank { goalName },
-                createdAt = now,
-                updatedAt = now
-            )
+        val tx = TransactionEntity(
+            type = txType,
+            amountPaise = amountPaise,
+            dateMillis = dateMillis,
+            walletId = walletId,
+            referenceId = goalId,
+            description = description.ifBlank { goalName },
+            createdAt = now,
+            updatedAt = now,
+            userId = uid,
+            syncStatus = syncState
         )
-        db.savingsTransactionDao().insert(
-            SavingsTransactionEntity(
-                goalId = goalId,
-                walletId = walletId,
-                transactionId = txId,
-                type = type,
-                amountPaise = amountPaise,
-                dateMillis = dateMillis,
-                description = description,
-                createdAt = now
-            )
+        val txId = db.transactionDao().insert(tx)
+        enqueueIfCloudUser(uid, SyncCollections.TRANSACTIONS, tx.syncId, txId)
+
+        val st = SavingsTransactionEntity(
+            goalId = goalId,
+            walletId = walletId,
+            transactionId = txId,
+            type = type,
+            amountPaise = amountPaise,
+            dateMillis = dateMillis,
+            description = description,
+            createdAt = now,
+            updatedAt = now,
+            userId = uid,
+            syncStatus = syncState
         )
+        val stId = db.savingsTransactionDao().insert(st)
+        enqueueIfCloudUser(uid, SyncCollections.SAVINGS_TRANSACTIONS, st.syncId, stId)
     }
 
     suspend fun deleteSavingsTransaction(savingsTx: SavingsTransactionEntity) = db.withTransaction {
-        db.transactionDao().deleteById(savingsTx.transactionId)
-        db.savingsTransactionDao().deleteById(savingsTx.id)
+        val uid = currentUserId
+        val now = System.currentTimeMillis()
+        val syncState = pendingStatusFor(uid)
+        db.transactionDao().getById(savingsTx.transactionId)?.let { tx ->
+            val d = tx.copy(isDeleted = true, updatedAt = now, syncStatus = syncState, version = tx.version + 1)
+            db.transactionDao().update(d)
+            enqueueIfCloudUser(uid, SyncCollections.TRANSACTIONS, d.syncId, d.id, SyncOperation.DELETE)
+        }
+        val ds = savingsTx.copy(isDeleted = true, updatedAt = now, syncStatus = syncState, version = savingsTx.version + 1)
+        db.savingsTransactionDao().update(ds)
+        enqueueIfCloudUser(uid, SyncCollections.SAVINGS_TRANSACTIONS, ds.syncId, ds.id, SyncOperation.DELETE)
     }
 
     suspend fun deleteSavingsGoal(goalId: Long) = db.withTransaction {
+        val uid = currentUserId
+        val now = System.currentTimeMillis()
+        val syncState = pendingStatusFor(uid)
+        val goal = db.savingsGoalDao().getById(goalId) ?: return@withTransaction
         val txns = db.savingsTransactionDao().getByGoalId(goalId)
-        txns.forEach { db.transactionDao().deleteById(it.transactionId) }
-        db.savingsGoalDao().deleteById(goalId)
+        txns.forEach { st ->
+            db.transactionDao().getById(st.transactionId)?.let { tx ->
+                val d = tx.copy(isDeleted = true, updatedAt = now, syncStatus = syncState, version = tx.version + 1)
+                db.transactionDao().update(d)
+                enqueueIfCloudUser(uid, SyncCollections.TRANSACTIONS, d.syncId, d.id, SyncOperation.DELETE)
+            }
+            val dst = st.copy(isDeleted = true, updatedAt = now, syncStatus = syncState, version = st.version + 1)
+            db.savingsTransactionDao().update(dst)
+            enqueueIfCloudUser(uid, SyncCollections.SAVINGS_TRANSACTIONS, dst.syncId, dst.id, SyncOperation.DELETE)
+        }
+        val dg = goal.copy(isDeleted = true, updatedAt = now, syncStatus = syncState, version = goal.version + 1)
+        db.savingsGoalDao().update(dg)
+        enqueueIfCloudUser(uid, SyncCollections.SAVINGS_GOALS, dg.syncId, dg.id, SyncOperation.DELETE)
     }
 
     // --- BUDGETS ---
 
     suspend fun saveBudget(budget: BudgetEntity): Long = db.withTransaction {
-        if (budget.id == 0L) db.budgetDao().insert(budget)
+        val uid = currentUserId
+        val now = System.currentTimeMillis()
+        val prepared = budget.copy(
+            userId = uid,
+            updatedAt = now,
+            syncStatus = pendingStatusFor(uid),
+            version = if (budget.id == 0L) 1 else budget.version + 1
+        )
+        val id = if (prepared.id == 0L) db.budgetDao().insert(prepared)
         else {
-            db.budgetDao().update(budget)
-            budget.id
+            db.budgetDao().update(prepared)
+            prepared.id
         }
+        enqueueIfCloudUser(uid, SyncCollections.BUDGETS, prepared.syncId, id)
+        id
     }
 
     suspend fun deleteBudget(budgetId: Long) = db.withTransaction {
-        db.budgetDao().deleteById(budgetId)
+        val uid = currentUserId
+        val existing = db.budgetDao().getAllSync(uid).firstOrNull { it.id == budgetId } ?: return@withTransaction
+        val del = existing.copy(isDeleted = true, updatedAt = System.currentTimeMillis(), syncStatus = pendingStatusFor(uid), version = existing.version + 1)
+        db.budgetDao().update(del)
+        enqueueIfCloudUser(uid, SyncCollections.BUDGETS, del.syncId, del.id, SyncOperation.DELETE)
     }
 
     // --- CENTRAL TRANSACTION EDIT & ATOMIC DELETE ---
 
     suspend fun updateTransaction(updated: TransactionEntity) = db.withTransaction {
+        val uid = currentUserId
         val now = System.currentTimeMillis()
-        db.transactionDao().update(updated.copy(updatedAt = now))
-        // Sync linked records if applicable
+        val syncState = pendingStatusFor(uid)
+        val savedTx = updated.copy(updatedAt = now, syncStatus = syncState, version = updated.version + 1)
+        db.transactionDao().update(savedTx)
+        enqueueIfCloudUser(uid, SyncCollections.TRANSACTIONS, savedTx.syncId, savedTx.id)
+
         when (updated.type) {
             TransactionType.INCOME_RECEIVED -> {
                 db.earningPaymentDao().getByTransactionId(updated.id)?.let { ep ->
-                    db.earningPaymentDao().update(
-                        ep.copy(
-                            amountPaise = updated.amountPaise,
-                            walletId = updated.walletId,
-                            dateMillis = updated.dateMillis,
-                            notes = updated.notes
-                        )
+                    val uEp = ep.copy(
+                        amountPaise = updated.amountPaise,
+                        walletId = updated.walletId,
+                        dateMillis = updated.dateMillis,
+                        notes = updated.notes,
+                        updatedAt = now,
+                        syncStatus = syncState,
+                        version = ep.version + 1
                     )
+                    db.earningPaymentDao().update(uEp)
+                    enqueueIfCloudUser(uid, SyncCollections.EARNING_PAYMENTS, uEp.syncId, uEp.id)
                     db.earningDao().getById(ep.earningId)?.let { earning ->
                         val totalPaid = db.earningPaymentDao().getByEarningId(earning.id).sumOf { it.amountPaise }
                         val newStatus = when {
@@ -789,30 +1381,71 @@ class WallettoRepository(private val db: WallettoDatabase) {
                             totalPaid > 0L -> EarningStatus.PARTIALLY_RECEIVED
                             else -> EarningStatus.PENDING
                         }
-                        db.earningDao().update(earning.copy(status = newStatus, updatedAt = now))
+                        val uE = earning.copy(status = newStatus, updatedAt = now, syncStatus = syncState, version = earning.version + 1)
+                        db.earningDao().update(uE)
+                        enqueueIfCloudUser(uid, SyncCollections.EARNINGS, uE.syncId, uE.id)
+                    }
+                }
+                db.cashEarningPaymentDao().getByTransactionId(updated.id)?.let { cep ->
+                    val uCep = cep.copy(
+                        amountPaise = updated.amountPaise,
+                        walletId = updated.walletId,
+                        paymentDateMillis = updated.dateMillis,
+                        notes = updated.notes,
+                        updatedAt = now,
+                        syncStatus = syncState,
+                        version = cep.version + 1
+                    )
+                    db.cashEarningPaymentDao().update(uCep)
+                    enqueueIfCloudUser(uid, SyncCollections.CASH_EARNING_PAYMENTS, uCep.syncId, uCep.id)
+                    db.cashEarningDao().getById(cep.cashEarningId)?.let { ce ->
+                        val totalPaid = db.cashEarningPaymentDao().getByEarningId(ce.id).sumOf { it.amountPaise }
+                        val newStatus = when {
+                            totalPaid >= ce.totalAmountPaise -> CashEarningStatus.RECEIVED
+                            totalPaid > 0L -> CashEarningStatus.PARTIALLY_RECEIVED
+                            else -> CashEarningStatus.PENDING
+                        }
+                        val uCe = ce.copy(status = newStatus, updatedAt = now, syncStatus = syncState, version = ce.version + 1)
+                        db.cashEarningDao().update(uCe)
+                        enqueueIfCloudUser(uid, SyncCollections.CASH_EARNINGS, uCe.syncId, uCe.id)
                     }
                 }
             }
             TransactionType.SAVINGS_CONTRIBUTION, TransactionType.SAVINGS_WITHDRAWAL -> {
                 db.savingsTransactionDao().getByTransactionId(updated.id)?.let { st ->
-                    db.savingsTransactionDao().update(
-                        st.copy(
-                            amountPaise = updated.amountPaise,
-                            walletId = updated.walletId,
-                            dateMillis = updated.dateMillis,
-                            description = updated.description
-                        )
+                    val uSt = st.copy(
+                        amountPaise = updated.amountPaise,
+                        walletId = updated.walletId,
+                        dateMillis = updated.dateMillis,
+                        description = updated.description,
+                        updatedAt = now,
+                        syncStatus = syncState,
+                        version = st.version + 1
                     )
+                    db.savingsTransactionDao().update(uSt)
+                    enqueueIfCloudUser(uid, SyncCollections.SAVINGS_TRANSACTIONS, uSt.syncId, uSt.id)
                 }
             }
         }
     }
 
     suspend fun deleteTransactionAtomically(tx: TransactionEntity) = db.withTransaction {
+        val uid = currentUserId
+        val now = System.currentTimeMillis()
+        val syncState = pendingStatusFor(uid)
+
+        suspend fun softDeleteTx(target: TransactionEntity) {
+            val d = target.copy(isDeleted = true, updatedAt = now, syncStatus = syncState, version = target.version + 1)
+            db.transactionDao().update(d)
+            enqueueIfCloudUser(uid, SyncCollections.TRANSACTIONS, d.syncId, d.id, SyncOperation.DELETE)
+        }
+
         when (tx.type) {
             TransactionType.INCOME_RECEIVED -> {
                 db.earningPaymentDao().getByTransactionId(tx.id)?.let { ep ->
-                    db.earningPaymentDao().deleteById(ep.id)
+                    val dep = ep.copy(isDeleted = true, updatedAt = now, syncStatus = syncState, version = ep.version + 1)
+                    db.earningPaymentDao().update(dep)
+                    enqueueIfCloudUser(uid, SyncCollections.EARNING_PAYMENTS, dep.syncId, dep.id, SyncOperation.DELETE)
                     db.earningDao().getById(ep.earningId)?.let { earning ->
                         val totalPaid = db.earningPaymentDao().getByEarningId(earning.id).sumOf { it.amountPaise }
                         val newStatus = when {
@@ -820,50 +1453,60 @@ class WallettoRepository(private val db: WallettoDatabase) {
                             totalPaid > 0L -> EarningStatus.PARTIALLY_RECEIVED
                             else -> EarningStatus.PENDING
                         }
-                        db.earningDao().update(earning.copy(status = newStatus, updatedAt = System.currentTimeMillis()))
+                        val uE = earning.copy(status = newStatus, updatedAt = now, syncStatus = syncState, version = earning.version + 1)
+                        db.earningDao().update(uE)
+                        enqueueIfCloudUser(uid, SyncCollections.EARNINGS, uE.syncId, uE.id)
                     }
                 }
-                db.transactionDao().deleteById(tx.id)
+                db.cashEarningPaymentDao().getByTransactionId(tx.id)?.let { cep ->
+                    val dcep = cep.copy(isDeleted = true, updatedAt = now, syncStatus = syncState, version = cep.version + 1)
+                    db.cashEarningPaymentDao().update(dcep)
+                    enqueueIfCloudUser(uid, SyncCollections.CASH_EARNING_PAYMENTS, dcep.syncId, dcep.id, SyncOperation.DELETE)
+                    db.cashEarningDao().getById(cep.cashEarningId)?.let { ce ->
+                        val totalPaid = db.cashEarningPaymentDao().getByEarningId(ce.id).sumOf { it.amountPaise }
+                        val newStatus = when {
+                            totalPaid >= ce.totalAmountPaise -> CashEarningStatus.RECEIVED
+                            totalPaid > 0L -> CashEarningStatus.PARTIALLY_RECEIVED
+                            else -> CashEarningStatus.PENDING
+                        }
+                        val uCe = ce.copy(status = newStatus, updatedAt = now, syncStatus = syncState, version = ce.version + 1)
+                        db.cashEarningDao().update(uCe)
+                        enqueueIfCloudUser(uid, SyncCollections.CASH_EARNINGS, uCe.syncId, uCe.id)
+                    }
+                }
+                softDeleteTx(tx)
             }
             TransactionType.LENDING_GIVEN -> {
-                val lending = db.lendingDao().getByTransactionId(tx.id)
-                if (lending != null) {
-                    val reps = db.lendingRepaymentDao().getByLendingId(lending.id)
-                    reps.forEach { db.transactionDao().deleteById(it.transactionId) }
-                    db.lendingDao().deleteById(lending.id)
-                }
-                db.transactionDao().deleteById(tx.id)
+                db.lendingDao().getByTransactionId(tx.id)?.let { deleteLending(it.id) } ?: softDeleteTx(tx)
             }
             TransactionType.LENDING_REPAYMENT -> {
-                db.lendingRepaymentDao().getByTransactionId(tx.id)?.let {
-                    db.lendingRepaymentDao().deleteById(it.id)
+                db.lendingRepaymentDao().getByTransactionId(tx.id)?.let { rep ->
+                    val dr = rep.copy(isDeleted = true, updatedAt = now, syncStatus = syncState, version = rep.version + 1)
+                    db.lendingRepaymentDao().update(dr)
+                    enqueueIfCloudUser(uid, SyncCollections.LENDING_REPAYMENTS, dr.syncId, dr.id, SyncOperation.DELETE)
                 }
-                db.transactionDao().deleteById(tx.id)
+                softDeleteTx(tx)
             }
             TransactionType.BORROWING_RECEIVED -> {
-                val borrowing = db.borrowingDao().getByTransactionId(tx.id)
-                if (borrowing != null) {
-                    val reps = db.borrowingRepaymentDao().getByBorrowingId(borrowing.id)
-                    reps.forEach { db.transactionDao().deleteById(it.transactionId) }
-                    db.borrowingDao().deleteById(borrowing.id)
-                }
-                db.transactionDao().deleteById(tx.id)
+                db.borrowingDao().getByTransactionId(tx.id)?.let { deleteBorrowing(it.id) } ?: softDeleteTx(tx)
             }
             TransactionType.BORROWING_REPAYMENT -> {
-                db.borrowingRepaymentDao().getByTransactionId(tx.id)?.let {
-                    db.borrowingRepaymentDao().deleteById(it.id)
+                db.borrowingRepaymentDao().getByTransactionId(tx.id)?.let { rep ->
+                    val dr = rep.copy(isDeleted = true, updatedAt = now, syncStatus = syncState, version = rep.version + 1)
+                    db.borrowingRepaymentDao().update(dr)
+                    enqueueIfCloudUser(uid, SyncCollections.BORROWING_REPAYMENTS, dr.syncId, dr.id, SyncOperation.DELETE)
                 }
-                db.transactionDao().deleteById(tx.id)
+                softDeleteTx(tx)
             }
             TransactionType.SAVINGS_CONTRIBUTION, TransactionType.SAVINGS_WITHDRAWAL -> {
-                db.savingsTransactionDao().getByTransactionId(tx.id)?.let {
-                    db.savingsTransactionDao().deleteById(it.id)
+                db.savingsTransactionDao().getByTransactionId(tx.id)?.let { st ->
+                    val dst = st.copy(isDeleted = true, updatedAt = now, syncStatus = syncState, version = st.version + 1)
+                    db.savingsTransactionDao().update(dst)
+                    enqueueIfCloudUser(uid, SyncCollections.SAVINGS_TRANSACTIONS, dst.syncId, dst.id, SyncOperation.DELETE)
                 }
-                db.transactionDao().deleteById(tx.id)
+                softDeleteTx(tx)
             }
-            else -> {
-                db.transactionDao().deleteById(tx.id)
-            }
+            else -> softDeleteTx(tx)
         }
     }
 

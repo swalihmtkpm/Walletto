@@ -4,6 +4,25 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import java.util.UUID
+
+fun newSyncId(): String = UUID.randomUUID().toString()
+
+object UserScope {
+    const val GUEST = "guest"
+}
+
+object SyncStatus {
+    const val LOCAL_ONLY = "LOCAL_ONLY"
+    const val PENDING_UPLOAD = "PENDING_UPLOAD"
+    const val SYNCED = "SYNCED"
+    const val SYNC_ERROR = "SYNC_ERROR"
+}
+
+object SyncOperation {
+    const val UPSERT = "UPSERT"
+    const val DELETE = "DELETE"
+}
 
 object TransactionType {
     const val INCOME_RECEIVED = "INCOME_RECEIVED"
@@ -21,6 +40,13 @@ object EarningStatus {
     const val RECEIVED = "RECEIVED"
     const val PENDING = "PENDING"
     const val PARTIALLY_RECEIVED = "PARTIALLY_RECEIVED"
+}
+
+object CashEarningStatus {
+    const val RECEIVED = "RECEIVED"
+    const val PENDING = "PENDING"
+    const val PARTIALLY_RECEIVED = "PARTIALLY_RECEIVED"
+    const val OVERDUE = "OVERDUE"
 }
 
 object SavingsTxType {
@@ -54,7 +80,13 @@ data class WalletEntity(
     val description: String = "",
     val sortOrder: Int = 0,
     val isArchived: Boolean = false,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val syncId: String = newSyncId(),
+    val userId: String = UserScope.GUEST,
+    val syncStatus: String = SyncStatus.LOCAL_ONLY,
+    val version: Int = 1,
+    val isDeleted: Boolean = false
 )
 
 @Entity(
@@ -91,6 +123,7 @@ data class TransactionEntity(
     val targetWalletId: Long? = null,
     val categoryId: Long? = null,
     val folderId: Long? = null,
+    val cashSourceId: Long? = null,
     val referenceId: Long? = null,
     val relatedPerson: String = "",
     val description: String = "",
@@ -98,7 +131,12 @@ data class TransactionEntity(
     val paymentMethod: String = PaymentMethod.CASH,
     val attachmentUri: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val syncId: String = newSyncId(),
+    val userId: String = UserScope.GUEST,
+    val syncStatus: String = SyncStatus.LOCAL_ONLY,
+    val version: Int = 1,
+    val isDeleted: Boolean = false
 )
 
 @Entity(tableName = "income_folders")
@@ -111,7 +149,13 @@ data class IncomeFolderEntity(
     val coverImageUri: String? = null,
     val sortOrder: Int = 0,
     val isArchived: Boolean = false,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val syncId: String = newSyncId(),
+    val userId: String = UserScope.GUEST,
+    val syncStatus: String = SyncStatus.LOCAL_ONLY,
+    val version: Int = 1,
+    val isDeleted: Boolean = false
 )
 
 @Entity(
@@ -139,7 +183,12 @@ data class EarningEntity(
     val notes: String = "",
     val attachmentUri: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val syncId: String = newSyncId(),
+    val userId: String = UserScope.GUEST,
+    val syncStatus: String = SyncStatus.LOCAL_ONLY,
+    val version: Int = 1,
+    val isDeleted: Boolean = false
 )
 
 @Entity(
@@ -169,7 +218,137 @@ data class EarningPaymentEntity(
     val dateMillis: Long,
     val paymentMethod: String = PaymentMethod.CASH,
     val notes: String = "",
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val syncId: String = newSyncId(),
+    val userId: String = UserScope.GUEST,
+    val syncStatus: String = SyncStatus.LOCAL_ONLY,
+    val version: Int = 1,
+    val isDeleted: Boolean = false
+)
+
+// --- NEW DEDICATED CASH SOURCES MANAGEMENT ENTITIES ---
+
+@Entity(
+    tableName = "cash_sources",
+    indices = [Index("userId"), Index("syncId")]
+)
+data class CashSourceEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val name: String,
+    val iconKey: String = "teaching",
+    val colorHex: String = "#00B04F",
+    val description: String = "",
+    val sortOrder: Int = 0,
+    val isArchived: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val syncId: String = newSyncId(),
+    val userId: String = UserScope.GUEST,
+    val syncStatus: String = SyncStatus.LOCAL_ONLY,
+    val version: Int = 1,
+    val isDeleted: Boolean = false
+)
+
+@Entity(
+    tableName = "cash_earnings",
+    foreignKeys = [
+        ForeignKey(
+            entity = CashSourceEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["sourceId"],
+            onDelete = ForeignKey.RESTRICT
+        )
+    ],
+    indices = [
+        Index("sourceId"),
+        Index("userId"),
+        Index("expectedPaymentDateMillis"),
+        Index("personName"),
+        Index("customerName"),
+        Index("syncId")
+    ]
+)
+data class CashEarningEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val sourceId: Long,
+    val personName: String,
+    val customerName: String = "",
+    val serviceDescription: String,
+    val totalAmountPaise: Long,
+    val dateMillis: Long = System.currentTimeMillis(),
+    val expectedPaymentDateMillis: Long? = null,
+    val actualPaymentDateMillis: Long? = null,
+    val status: String = CashEarningStatus.PENDING,
+    val destinationWalletId: Long? = null,
+    val paymentMethod: String = PaymentMethod.CASH,
+    val notes: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val syncId: String = newSyncId(),
+    val userId: String = UserScope.GUEST,
+    val syncStatus: String = SyncStatus.LOCAL_ONLY,
+    val version: Int = 1,
+    val isDeleted: Boolean = false
+)
+
+@Entity(
+    tableName = "cash_earning_payments",
+    foreignKeys = [
+        ForeignKey(
+            entity = CashEarningEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["cashEarningId"],
+            onDelete = ForeignKey.CASCADE
+        ),
+        ForeignKey(
+            entity = WalletEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["walletId"],
+            onDelete = ForeignKey.RESTRICT
+        )
+    ],
+    indices = [
+        Index("cashEarningId"),
+        Index("walletId"),
+        Index("transactionId"),
+        Index("userId"),
+        Index("syncId")
+    ]
+)
+data class CashEarningPaymentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val cashEarningId: Long,
+    val walletId: Long,
+    val transactionId: Long,
+    val amountPaise: Long,
+    val paymentDateMillis: Long,
+    val paymentMethod: String = PaymentMethod.CASH,
+    val notes: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val syncId: String = newSyncId(),
+    val userId: String = UserScope.GUEST,
+    val syncStatus: String = SyncStatus.LOCAL_ONLY,
+    val version: Int = 1,
+    val isDeleted: Boolean = false
+)
+
+@Entity(
+    tableName = "sync_queue",
+    indices = [Index("userId"), Index("collectionName"), Index("syncId")]
+)
+data class SyncQueueEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val userId: String,
+    val collectionName: String,
+    val syncId: String,
+    val localRowId: Long,
+    val operation: String = SyncOperation.UPSERT,
+    val status: String = SyncStatus.PENDING_UPLOAD,
+    val retryCount: Int = 0,
+    val lastError: String = "",
+    val updatedAt: Long = System.currentTimeMillis()
 )
 
 @Entity(tableName = "expense_categories")
@@ -181,7 +360,13 @@ data class ExpenseCategoryEntity(
     val description: String = "",
     val sortOrder: Int = 0,
     val isArchived: Boolean = false,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val syncId: String = newSyncId(),
+    val userId: String = UserScope.GUEST,
+    val syncStatus: String = SyncStatus.LOCAL_ONLY,
+    val version: Int = 1,
+    val isDeleted: Boolean = false
 )
 
 @Entity(
@@ -207,7 +392,12 @@ data class LendingEntity(
     val description: String = "",
     val notes: String = "",
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val syncId: String = newSyncId(),
+    val userId: String = UserScope.GUEST,
+    val syncStatus: String = SyncStatus.LOCAL_ONLY,
+    val version: Int = 1,
+    val isDeleted: Boolean = false
 )
 
 @Entity(
@@ -236,7 +426,13 @@ data class LendingRepaymentEntity(
     val amountPaise: Long,
     val dateMillis: Long,
     val notes: String = "",
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val syncId: String = newSyncId(),
+    val userId: String = UserScope.GUEST,
+    val syncStatus: String = SyncStatus.LOCAL_ONLY,
+    val version: Int = 1,
+    val isDeleted: Boolean = false
 )
 
 @Entity(
@@ -262,7 +458,12 @@ data class BorrowingEntity(
     val description: String = "",
     val notes: String = "",
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val syncId: String = newSyncId(),
+    val userId: String = UserScope.GUEST,
+    val syncStatus: String = SyncStatus.LOCAL_ONLY,
+    val version: Int = 1,
+    val isDeleted: Boolean = false
 )
 
 @Entity(
@@ -291,7 +492,13 @@ data class BorrowingRepaymentEntity(
     val amountPaise: Long,
     val dateMillis: Long,
     val notes: String = "",
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val syncId: String = newSyncId(),
+    val userId: String = UserScope.GUEST,
+    val syncStatus: String = SyncStatus.LOCAL_ONLY,
+    val version: Int = 1,
+    val isDeleted: Boolean = false
 )
 
 @Entity(tableName = "savings_goals")
@@ -307,7 +514,13 @@ data class SavingsGoalEntity(
     val description: String = "",
     val sortOrder: Int = 0,
     val isArchived: Boolean = false,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val syncId: String = newSyncId(),
+    val userId: String = UserScope.GUEST,
+    val syncStatus: String = SyncStatus.LOCAL_ONLY,
+    val version: Int = 1,
+    val isDeleted: Boolean = false
 )
 
 @Entity(
@@ -337,7 +550,13 @@ data class SavingsTransactionEntity(
     val amountPaise: Long,
     val dateMillis: Long,
     val description: String = "",
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val syncId: String = newSyncId(),
+    val userId: String = UserScope.GUEST,
+    val syncStatus: String = SyncStatus.LOCAL_ONLY,
+    val version: Int = 1,
+    val isDeleted: Boolean = false
 )
 
 @Entity(
@@ -353,7 +572,13 @@ data class BudgetEntity(
     val startDateMillis: Long,
     val endDateMillis: Long,
     val alertThresholdsCsv: String = "50,75,90,100",
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val syncId: String = newSyncId(),
+    val userId: String = UserScope.GUEST,
+    val syncStatus: String = SyncStatus.LOCAL_ONLY,
+    val version: Int = 1,
+    val isDeleted: Boolean = false
 )
 
 @Entity(
@@ -368,7 +593,9 @@ data class ReminderEntity(
     val referenceId: Long? = null,
     val dueDateMillis: Long,
     val isCompleted: Boolean = false,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val userId: String = UserScope.GUEST,
+    val isDeleted: Boolean = false
 )
 
 @Entity(tableName = "app_settings")

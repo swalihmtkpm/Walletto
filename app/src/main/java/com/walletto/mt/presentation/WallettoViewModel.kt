@@ -1,18 +1,26 @@
 package com.walletto.mt.presentation
 
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.walletto.mt.AppContainer
+import com.walletto.mt.core.auth.AuthManager
+import com.walletto.mt.core.auth.SignedInGoogleUser
 import com.walletto.mt.core.database.BudgetEntity
+import com.walletto.mt.core.database.CashEarningEntity
+import com.walletto.mt.core.database.CashEarningPaymentEntity
+import com.walletto.mt.core.database.CashSourceEntity
 import com.walletto.mt.core.database.EarningEntity
 import com.walletto.mt.core.database.ExpenseCategoryEntity
 import com.walletto.mt.core.database.IncomeFolderEntity
 import com.walletto.mt.core.database.SavingsGoalEntity
 import com.walletto.mt.core.database.SavingsTransactionEntity
 import com.walletto.mt.core.database.TransactionEntity
+import com.walletto.mt.core.database.UserScope
 import com.walletto.mt.core.database.WalletEntity
+import com.walletto.mt.core.security.AuthMode
 import com.walletto.mt.core.security.SecurityManager
 import com.walletto.mt.core.security.UserPreferences
 import com.walletto.mt.core.utils.DateFilterPeriod
@@ -21,6 +29,7 @@ import com.walletto.mt.core.utils.DateUtils
 import com.walletto.mt.data.export.BackupPreview
 import com.walletto.mt.data.export.ExportFormat
 import com.walletto.mt.data.export.ReportType
+import com.walletto.mt.data.sync.SyncUiState
 import com.walletto.mt.domain.calculator.FinancialCalculationEngine
 import com.walletto.mt.domain.calculator.FinancialDashboardSnapshot
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -31,18 +40,23 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 data class WallettoUiState(
     val isLoading: Boolean = true,
     val preferences: UserPreferences = UserPreferences(),
+    val syncState: SyncUiState = SyncUiState(),
     val selectedPeriod: DateFilterPeriod = DateFilterPeriod.THIS_MONTH,
     val customStartMillis: Long? = null,
     val customEndMillis: Long? = null,
     val activeDateRange: DateRange = DateUtils.rangeForPeriod(DateFilterPeriod.THIS_MONTH),
     val wallets: List<WalletEntity> = emptyList(),
     val transactions: List<TransactionEntity> = emptyList(),
+    val cashSources: List<CashSourceEntity> = emptyList(),
     val incomeFolders: List<IncomeFolderEntity> = emptyList(),
     val expenseCategories: List<ExpenseCategoryEntity> = emptyList(),
     val snapshot: FinancialDashboardSnapshot = FinancialCalculationEngine.buildDashboardSnapshot(
@@ -71,6 +85,12 @@ private data class CoreDbBundle(
     val earningPayments: List<com.walletto.mt.core.database.EarningPaymentEntity>
 )
 
+private data class CashSourcesBundle(
+    val cashSources: List<CashSourceEntity>,
+    val cashEarnings: List<CashEarningEntity>,
+    val cashEarningPayments: List<CashEarningPaymentEntity>
+)
+
 private data class DebtSavingsBundle(
     val expenseCategories: List<ExpenseCategoryEntity>,
     val lendings: List<com.walletto.mt.core.database.LendingEntity>,
@@ -85,15 +105,25 @@ private data class GoalsBudgetBundle(
     val budgets: List<BudgetEntity>
 )
 
+private data class PrefsFilterSyncBundle(
+    val prefs: UserPreferences,
+    val syncState: SyncUiState,
+    val period: DateFilterPeriod,
+    val customStart: Long?,
+    val customEnd: Long?
+)
+
 class WallettoViewModel(private val container: AppContainer) : ViewModel() {
     private val repo = container.repository
     private val settings = container.settingsDataStore
+    private val syncEngine = container.cloudSyncEngine
+    private val connectivityObserver = container.connectivityObserver
 
     private val _selectedPeriod = MutableStateFlow(DateFilterPeriod.THIS_MONTH)
     private val _customStart = MutableStateFlow<Long?>(null)
     private val _customEnd = MutableStateFlow<Long?>(null)
 
-    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 10)
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     private val _isUnlocked = MutableStateFlow(false)
@@ -102,6 +132,9 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
     private val _pendingBackupPreview = MutableStateFlow<BackupPreview?>(null)
     val pendingBackupPreview: StateFlow<BackupPreview?> = _pendingBackupPreview.asStateFlow()
 
+    private val _showGuestMigrationPrompt = MutableStateFlow(false)
+    val showGuestMigrationPrompt: StateFlow<Boolean> = _showGuestMigrationPrompt.asStateFlow()
+
     private val coreBundleFlow = combine(
         repo.walletsFlow,
         repo.transactionsFlow,
@@ -109,6 +142,12 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
         repo.earningsFlow,
         repo.earningPaymentsFlow
     ) { w, t, f, e, ep -> CoreDbBundle(w, t, f, e, ep) }
+
+    private val cashSourcesBundleFlow = combine(
+        repo.cashSourcesFlow,
+        repo.cashEarningsFlow,
+        repo.cashEarningPaymentsFlow
+    ) { cs, ce, cep -> CashSourcesBundle(cs, ce, cep) }
 
     private val debtBundleFlow = combine(
         repo.expenseCategoriesFlow,
@@ -124,19 +163,24 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
         repo.budgetsFlow
     ) { sg, st, bud -> GoalsBudgetBundle(sg, st, bud) }
 
-    private val filterFlow = combine(_selectedPeriod, _customStart, _customEnd) { period, start, end ->
-        Triple(period, start, end)
+    private val prefsFilterSyncFlow = combine(
+        settings.preferencesFlow,
+        syncEngine.syncState,
+        _selectedPeriod,
+        _customStart,
+        _customEnd
+    ) { prefs, sync, period, start, end ->
+        PrefsFilterSyncBundle(prefs, sync, period, start, end)
     }
 
     val uiState: StateFlow<WallettoUiState> = combine(
-        settings.preferencesFlow,
-        filterFlow,
+        prefsFilterSyncFlow,
         coreBundleFlow,
+        cashSourcesBundleFlow,
         debtBundleFlow,
         goalsBundleFlow
-    ) { prefs, filter, core, debt, goals ->
-        val (period, customStart, customEnd) = filter
-        val range = DateUtils.rangeForPeriod(period, customStart, customEnd)
+    ) { pfs, core, cashSrc, debt, goals ->
+        val range = DateUtils.rangeForPeriod(pfs.period, pfs.customStart, pfs.customEnd)
         val snapshot = FinancialCalculationEngine.buildDashboardSnapshot(
             wallets = core.wallets,
             transactions = core.transactions,
@@ -151,17 +195,22 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
             savingsGoals = goals.savingsGoals,
             savingsTransactions = goals.savingsTransactions,
             budgets = goals.budgets,
-            activeDateRange = range
+            activeDateRange = range,
+            cashSources = cashSrc.cashSources,
+            cashEarnings = cashSrc.cashEarnings,
+            cashEarningPayments = cashSrc.cashEarningPayments
         )
         WallettoUiState(
             isLoading = false,
-            preferences = prefs,
-            selectedPeriod = period,
-            customStartMillis = customStart,
-            customEndMillis = customEnd,
+            preferences = pfs.prefs,
+            syncState = pfs.syncState,
+            selectedPeriod = pfs.period,
+            customStartMillis = pfs.customStart,
+            customEndMillis = pfs.customEnd,
             activeDateRange = range,
             wallets = core.wallets,
             transactions = core.transactions,
+            cashSources = cashSrc.cashSources,
             incomeFolders = core.incomeFolders,
             expenseCategories = debt.expenseCategories,
             snapshot = snapshot
@@ -172,8 +221,149 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
         initialValue = WallettoUiState()
     )
 
+    init {
+        // 1. Keep repository strictly scoped to the persisted offline activeUserId
+        viewModelScope.launch {
+            settings.preferencesFlow
+                .map { it.activeUserId }
+                .distinctUntilChanged()
+                .collect { uid ->
+                    repo.setActiveUser(uid)
+                }
+        }
+
+        // 2. Keep SyncUiState pending queue count & last sync timestamp in sync
+        viewModelScope.launch {
+            combine(
+                repo.pendingSyncCountFlow,
+                settings.preferencesFlow.map { it.lastSyncMillis }.distinctUntilChanged()
+            ) { count, lastSync -> count to lastSync }
+                .collect { (count, lastSync) ->
+                    syncEngine.updatePendingCount(count, lastSync)
+                }
+        }
+
+        // 3. Observe connectivity changes -> auto-sync when online & signed into Google
+        viewModelScope.launch {
+            connectivityObserver.isOnlineFlow.collect { online ->
+                syncEngine.updateOnlineState(online)
+                if (online) {
+                    val prefs = settings.preferencesFlow.first()
+                    if (prefs.isGoogleSignedIn) {
+                        // Silently restore FirebaseAuth token if needed without blocking offline UX
+                        if (AuthManager.currentFirebaseUser() == null) {
+                            AuthManager.attemptSilentSignIn(container.applicationContext)
+                        }
+                        if (AuthManager.currentFirebaseUser()?.uid == prefs.activeUserId) {
+                            syncEngine.syncNow(prefs.activeUserId)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun emitMessage(msg: String) {
         _messages.tryEmit(msg)
+    }
+
+    private fun scheduleBackgroundSyncIfEligible() {
+        viewModelScope.launch {
+            val prefs = uiState.value.preferences
+            if (prefs.isGoogleSignedIn && connectivityObserver.isCurrentlyOnline()) {
+                syncEngine.syncNow(prefs.activeUserId)
+            }
+        }
+    }
+
+    // --- AUTHENTICATION & OFFLINE-PERSISTED SESSIONS ---
+
+    fun onGoogleSignInSuccess(user: SignedInGoogleUser) = viewModelScope.launch {
+        val previousMode = uiState.value.preferences.authMode
+        settings.persistGoogleSession(
+            uid = user.uid,
+            displayName = user.displayName,
+            email = user.email,
+            photoUrl = user.photoUrl,
+            createdAtMillis = user.createdAtMillis
+        )
+        repo.setActiveUser(user.uid)
+
+        // Offer non-destructive migration if user previously created records in Guest mode
+        if (previousMode == AuthMode.GUEST && repo.hasGuestLocalData()) {
+            _showGuestMigrationPrompt.value = true
+        }
+
+        emitMessage("Signed in as ${user.displayName}.")
+
+        if (connectivityObserver.isCurrentlyOnline()) {
+            syncEngine.syncUserProfile(
+                userId = user.uid,
+                displayName = user.displayName,
+                email = user.email,
+                photoUrl = user.photoUrl
+            )
+            syncEngine.syncNow(user.uid)
+        }
+    }
+
+    fun continueAsGuest() = viewModelScope.launch {
+        settings.persistGuestSession()
+        repo.setActiveUser(UserScope.GUEST)
+        emitMessage("Continuing in offline Guest mode.")
+    }
+
+    fun migrateGuestDataToCurrentAccount() = viewModelScope.launch {
+        val uid = uiState.value.preferences.activeUserId
+        if (uid != UserScope.GUEST) {
+            repo.migrateGuestDataToUser(uid)
+            _showGuestMigrationPrompt.value = false
+            emitMessage("Guest records moved to your Google account.")
+            scheduleBackgroundSyncIfEligible()
+        }
+    }
+
+    fun dismissGuestMigrationPrompt() {
+        _showGuestMigrationPrompt.value = false
+    }
+
+    /**
+     * Safe sign-out: NEVER clears local SQLite records!
+     * Switches back to the welcome screen while keeping every account's local data safely isolated.
+     */
+    fun signOut(context: Context) = viewModelScope.launch {
+        AuthManager.signOut(context) {
+            syncEngine.clearSyncError()
+        }
+        settings.clearSessionToWelcome()
+        repo.setActiveUser(UserScope.GUEST)
+        emitMessage("Signed out. Your local data remains safely stored.")
+    }
+
+    // --- CLOUD SYNC CONTROLS ---
+
+    fun triggerManualSync() = viewModelScope.launch {
+        val prefs = uiState.value.preferences
+        if (!prefs.isGoogleSignedIn) {
+            emitMessage("Sign in with Google to enable cloud synchronization.")
+            return@launch
+        }
+        if (!connectivityObserver.isCurrentlyOnline()) {
+            emitMessage("You are offline. Changes are saved locally and queued for sync.")
+            return@launch
+        }
+        if (AuthManager.currentFirebaseUser() == null) {
+            AuthManager.attemptSilentSignIn(container.applicationContext)
+        }
+        syncEngine.syncUserProfile(
+            userId = prefs.activeUserId,
+            displayName = prefs.profileName,
+            email = prefs.userEmail,
+            photoUrl = prefs.profilePhotoUri
+        )
+        syncEngine.syncNow(prefs.activeUserId)
+            .onSuccess { emitMessage(it) }
+            .onFailure { emitMessage(it.message ?: "Sync failed. Local data is safe.") }
     }
 
     // --- FILTERING ---
@@ -221,6 +411,7 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
     }
     fun setBiometricEnabled(enabled: Boolean) = viewModelScope.launch { settings.setBiometricEnabled(enabled) }
     fun setAutoLockEnabled(enabled: Boolean) = viewModelScope.launch { settings.setAutoLockEnabled(enabled) }
+    fun setBackupRemindersEnabled(enabled: Boolean) = viewModelScope.launch { settings.setBackupRemindersEnabled(enabled) }
     fun setLanguageCode(code: String) = viewModelScope.launch {
         settings.setLanguageCode(code)
         emitMessage("Language preference saved.")
@@ -228,9 +419,116 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
     fun setProfileName(name: String) = viewModelScope.launch {
         settings.setProfileName(name)
         emitMessage("Profile name updated.")
+        val prefs = uiState.value.preferences
+        if (prefs.isGoogleSignedIn && connectivityObserver.isCurrentlyOnline()) {
+            syncEngine.syncUserProfile(prefs.activeUserId, name, prefs.userEmail, prefs.profilePhotoUri)
+        }
+    }
+    fun setProfilePhotoUri(uri: String) = viewModelScope.launch {
+        settings.setProfilePhotoUri(uri)
+        emitMessage("Profile picture updated.")
+        val prefs = uiState.value.preferences
+        if (prefs.isGoogleSignedIn && connectivityObserver.isCurrentlyOnline()) {
+            syncEngine.syncUserProfile(prefs.activeUserId, prefs.profileName, prefs.userEmail, uri)
+        }
     }
     fun updateNotificationCategory(category: String, enabled: Boolean) = viewModelScope.launch {
         settings.updateNotificationSetting(category, enabled)
+    }
+
+    // --- DEDICATED CASH SOURCES MANAGEMENT ---
+
+    fun saveCashSource(source: CashSourceEntity) = viewModelScope.launch {
+        repo.saveCashSource(source)
+        emitMessage("Cash source '${source.name}' saved.")
+        scheduleBackgroundSyncIfEligible()
+    }
+
+    fun moveCashSource(source: CashSourceEntity, direction: Int) = viewModelScope.launch {
+        val list = uiState.value.cashSources.toMutableList()
+        val idx = list.indexOfFirst { it.id == source.id }
+        val target = idx + direction
+        if (idx >= 0 && target in list.indices) {
+            val item = list.removeAt(idx)
+            list.add(target, item)
+            repo.reorderCashSources(list)
+            scheduleBackgroundSyncIfEligible()
+        }
+    }
+
+    fun deleteCashSource(source: CashSourceEntity) = viewModelScope.launch {
+        repo.deleteCashSourceSafely(source)
+            .onSuccess {
+                emitMessage("Cash source deleted.")
+                scheduleBackgroundSyncIfEligible()
+            }
+            .onFailure { emitMessage(it.message ?: "Cannot delete cash source.") }
+    }
+
+    fun addCashEarning(
+        sourceId: Long,
+        personName: String,
+        customerName: String,
+        serviceDescription: String,
+        totalAmountPaise: Long,
+        initialPaidPaise: Long,
+        status: String,
+        destinationWalletId: Long?,
+        dateMillis: Long,
+        expectedPaymentDateMillis: Long?,
+        actualPaymentDateMillis: Long?,
+        paymentMethod: String,
+        notes: String
+    ) = viewModelScope.launch {
+        repo.addCashEarning(
+            sourceId = sourceId,
+            personName = personName,
+            customerName = customerName,
+            serviceDescription = serviceDescription,
+            totalAmountPaise = totalAmountPaise,
+            initialPaidPaise = initialPaidPaise,
+            status = status,
+            destinationWalletId = destinationWalletId,
+            dateMillis = dateMillis,
+            expectedPaymentDateMillis = expectedPaymentDateMillis,
+            actualPaymentDateMillis = actualPaymentDateMillis,
+            paymentMethod = paymentMethod,
+            notes = notes
+        )
+            .onSuccess {
+                emitMessage("Cash earning saved locally.")
+                scheduleBackgroundSyncIfEligible()
+            }
+            .onFailure { emitMessage(it.message ?: "Failed to save cash earning.") }
+    }
+
+    fun recordCashEarningPayment(
+        cashEarningId: Long,
+        walletId: Long,
+        amountPaise: Long,
+        paymentDateMillis: Long,
+        paymentMethod: String,
+        notes: String
+    ) = viewModelScope.launch {
+        repo.recordCashEarningPayment(
+            cashEarningId = cashEarningId,
+            walletId = walletId,
+            amountPaise = amountPaise,
+            paymentDateMillis = paymentDateMillis,
+            paymentMethod = paymentMethod,
+            notes = notes
+        )
+            .onSuccess {
+                emitMessage("Payment received & destination wallet updated.")
+                scheduleBackgroundSyncIfEligible()
+            }
+            .onFailure { emitMessage(it.message ?: "Failed to record payment.") }
+    }
+
+    fun deleteCashEarning(cashEarningId: Long) = viewModelScope.launch {
+        repo.deleteCashEarning(cashEarningId)
+        emitMessage("Cash earning deleted and balances recalculated.")
+        scheduleBackgroundSyncIfEligible()
     }
 
     // --- WALLETS ---
@@ -238,11 +536,15 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
     fun saveWallet(wallet: WalletEntity) = viewModelScope.launch {
         repo.saveWallet(wallet)
         emitMessage("Wallet '${wallet.name}' saved.")
+        scheduleBackgroundSyncIfEligible()
     }
 
     fun deleteWallet(wallet: WalletEntity) = viewModelScope.launch {
         repo.deleteWalletSafely(wallet)
-            .onSuccess { emitMessage("Wallet deleted.") }
+            .onSuccess {
+                emitMessage("Wallet deleted.")
+                scheduleBackgroundSyncIfEligible()
+            }
             .onFailure { emitMessage(it.message ?: "Unable to delete wallet.") }
     }
 
@@ -255,7 +557,10 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
         notes: String
     ) = viewModelScope.launch {
         repo.transferBetweenWallets(fromWalletId, toWalletId, amountPaise, dateMillis, description, notes)
-            .onSuccess { emitMessage("Internal wallet transfer recorded.") }
+            .onSuccess {
+                emitMessage("Internal wallet transfer recorded.")
+                scheduleBackgroundSyncIfEligible()
+            }
             .onFailure { emitMessage(it.message ?: "Transfer failed.") }
     }
 
@@ -264,6 +569,7 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
     fun saveIncomeFolder(folder: IncomeFolderEntity) = viewModelScope.launch {
         repo.saveIncomeFolder(folder)
         emitMessage("Income folder '${folder.name}' saved.")
+        scheduleBackgroundSyncIfEligible()
     }
 
     fun moveIncomeFolder(folder: IncomeFolderEntity, direction: Int) = viewModelScope.launch {
@@ -274,12 +580,16 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
             val item = list.removeAt(idx)
             list.add(target, item)
             repo.reorderIncomeFolders(list)
+            scheduleBackgroundSyncIfEligible()
         }
     }
 
     fun deleteIncomeFolder(folder: IncomeFolderEntity) = viewModelScope.launch {
         repo.deleteIncomeFolderSafely(folder)
-            .onSuccess { emitMessage("Income folder deleted.") }
+            .onSuccess {
+                emitMessage("Income folder deleted.")
+                scheduleBackgroundSyncIfEligible()
+            }
             .onFailure { emitMessage(it.message ?: "Cannot delete folder.") }
     }
 
@@ -301,7 +611,10 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
             folderId, customerName, serviceDescription, totalAmountPaise, initialPaidPaise,
             status, walletId, dateMillis, expectedPaymentDateMillis, paymentMethod, notes, attachmentUri
         )
-            .onSuccess { emitMessage("Earning recorded successfully.") }
+            .onSuccess {
+                emitMessage("Earning recorded successfully.")
+                scheduleBackgroundSyncIfEligible()
+            }
             .onFailure { emitMessage(it.message ?: "Failed to record earning.") }
     }
 
@@ -314,18 +627,23 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
         notes: String
     ) = viewModelScope.launch {
         repo.recordEarningPayment(earningId, walletId, amountPaise, dateMillis, paymentMethod, notes)
-            .onSuccess { emitMessage("Payment recorded and wallet balance updated.") }
+            .onSuccess {
+                emitMessage("Payment recorded and wallet balance updated.")
+                scheduleBackgroundSyncIfEligible()
+            }
             .onFailure { emitMessage(it.message ?: "Failed to record payment.") }
     }
 
     fun updateEarning(earning: EarningEntity) = viewModelScope.launch {
         repo.updateEarningMetadata(earning)
         emitMessage("Earning updated.")
+        scheduleBackgroundSyncIfEligible()
     }
 
     fun deleteEarning(earningId: Long) = viewModelScope.launch {
         repo.deleteEarning(earningId)
         emitMessage("Earning and linked payments removed.")
+        scheduleBackgroundSyncIfEligible()
     }
 
     // --- EXPENSES & CATEGORIES ---
@@ -333,6 +651,7 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
     fun saveExpenseCategory(category: ExpenseCategoryEntity) = viewModelScope.launch {
         repo.saveExpenseCategory(category)
         emitMessage("Expense category '${category.name}' saved.")
+        scheduleBackgroundSyncIfEligible()
     }
 
     fun moveExpenseCategory(category: ExpenseCategoryEntity, direction: Int) = viewModelScope.launch {
@@ -343,12 +662,16 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
             val item = list.removeAt(idx)
             list.add(target, item)
             repo.reorderExpenseCategories(list)
+            scheduleBackgroundSyncIfEligible()
         }
     }
 
     fun deleteExpenseCategory(category: ExpenseCategoryEntity, reassignToId: Long? = null) = viewModelScope.launch {
         repo.deleteExpenseCategorySafely(category, reassignToId)
-            .onSuccess { emitMessage("Expense category deleted.") }
+            .onSuccess {
+                emitMessage("Expense category deleted.")
+                scheduleBackgroundSyncIfEligible()
+            }
             .onFailure { emitMessage(it.message ?: "Cannot delete category.") }
     }
 
@@ -364,7 +687,10 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
         receiptUri: String?
     ) = viewModelScope.launch {
         repo.addExpense(title, amountPaise, categoryId, walletId, dateMillis, paymentMethod, description, notes, receiptUri)
-            .onSuccess { emitMessage("Expense saved.") }
+            .onSuccess {
+                emitMessage("Expense saved.")
+                scheduleBackgroundSyncIfEligible()
+            }
             .onFailure { emitMessage(it.message ?: "Failed to save expense.") }
     }
 
@@ -380,7 +706,10 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
         notes: String
     ) = viewModelScope.launch {
         repo.addLending(personName, amountPaise, walletId, lendingDateMillis, expectedReturnDateMillis, description, notes)
-            .onSuccess { emitMessage("Lending record added.") }
+            .onSuccess {
+                emitMessage("Lending record added.")
+                scheduleBackgroundSyncIfEligible()
+            }
             .onFailure { emitMessage(it.message ?: "Failed to record lending.") }
     }
 
@@ -392,13 +721,17 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
         notes: String
     ) = viewModelScope.launch {
         repo.recordLendingRepayment(lendingId, walletId, amountPaise, dateMillis, notes)
-            .onSuccess { emitMessage("Lending repayment received.") }
+            .onSuccess {
+                emitMessage("Lending repayment received.")
+                scheduleBackgroundSyncIfEligible()
+            }
             .onFailure { emitMessage(it.message ?: "Failed to record repayment.") }
     }
 
     fun deleteLending(lendingId: Long) = viewModelScope.launch {
         repo.deleteLending(lendingId)
         emitMessage("Lending record deleted.")
+        scheduleBackgroundSyncIfEligible()
     }
 
     fun addBorrowing(
@@ -411,7 +744,10 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
         notes: String
     ) = viewModelScope.launch {
         repo.addBorrowing(lenderName, amountPaise, walletId, borrowingDateMillis, expectedRepaymentDateMillis, description, notes)
-            .onSuccess { emitMessage("Borrowing record added.") }
+            .onSuccess {
+                emitMessage("Borrowing record added.")
+                scheduleBackgroundSyncIfEligible()
+            }
             .onFailure { emitMessage(it.message ?: "Failed to record borrowing.") }
     }
 
@@ -423,13 +759,17 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
         notes: String
     ) = viewModelScope.launch {
         repo.recordBorrowingRepayment(borrowingId, walletId, amountPaise, dateMillis, notes)
-            .onSuccess { emitMessage("Debt repayment recorded.") }
+            .onSuccess {
+                emitMessage("Debt repayment recorded.")
+                scheduleBackgroundSyncIfEligible()
+            }
             .onFailure { emitMessage(it.message ?: "Failed to record repayment.") }
     }
 
     fun deleteBorrowing(borrowingId: Long) = viewModelScope.launch {
         repo.deleteBorrowing(borrowingId)
         emitMessage("Borrowing record deleted.")
+        scheduleBackgroundSyncIfEligible()
     }
 
     // --- SAVINGS ---
@@ -440,13 +780,17 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
         sourceWalletId: Long?
     ) = viewModelScope.launch {
         repo.createSavingsGoal(goal, initialContributionPaise, sourceWalletId)
-            .onSuccess { emitMessage("Savings goal '${goal.name}' created.") }
+            .onSuccess {
+                emitMessage("Savings goal '${goal.name}' created.")
+                scheduleBackgroundSyncIfEligible()
+            }
             .onFailure { emitMessage(it.message ?: "Failed to create savings goal.") }
     }
 
     fun updateSavingsGoal(goal: SavingsGoalEntity) = viewModelScope.launch {
         repo.updateSavingsGoal(goal)
         emitMessage("Savings goal updated.")
+        scheduleBackgroundSyncIfEligible()
     }
 
     fun addSavingsContribution(
@@ -457,7 +801,10 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
         description: String
     ) = viewModelScope.launch {
         repo.addSavingsContribution(goalId, walletId, amountPaise, dateMillis, description)
-            .onSuccess { emitMessage("Transferred to savings goal.") }
+            .onSuccess {
+                emitMessage("Transferred to savings goal.")
+                scheduleBackgroundSyncIfEligible()
+            }
             .onFailure { emitMessage(it.message ?: "Contribution failed.") }
     }
 
@@ -469,18 +816,23 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
         description: String
     ) = viewModelScope.launch {
         repo.withdrawFromSavings(goalId, targetWalletId, amountPaise, dateMillis, description)
-            .onSuccess { emitMessage("Withdrawn from savings to wallet.") }
+            .onSuccess {
+                emitMessage("Withdrawn from savings to wallet.")
+                scheduleBackgroundSyncIfEligible()
+            }
             .onFailure { emitMessage(it.message ?: "Withdrawal failed.") }
     }
 
     fun deleteSavingsTransaction(tx: SavingsTransactionEntity) = viewModelScope.launch {
         repo.deleteSavingsTransaction(tx)
         emitMessage("Savings entry removed and wallet recalculated.")
+        scheduleBackgroundSyncIfEligible()
     }
 
     fun deleteSavingsGoal(goalId: Long) = viewModelScope.launch {
         repo.deleteSavingsGoal(goalId)
         emitMessage("Savings goal deleted.")
+        scheduleBackgroundSyncIfEligible()
     }
 
     // --- BUDGETS ---
@@ -488,11 +840,13 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
     fun saveBudget(budget: BudgetEntity) = viewModelScope.launch {
         repo.saveBudget(budget)
         emitMessage("Budget '${budget.name}' saved.")
+        scheduleBackgroundSyncIfEligible()
     }
 
     fun deleteBudget(budgetId: Long) = viewModelScope.launch {
         repo.deleteBudget(budgetId)
         emitMessage("Budget deleted.")
+        scheduleBackgroundSyncIfEligible()
     }
 
     // --- TRANSACTIONS ---
@@ -500,11 +854,13 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
     fun updateTransaction(tx: TransactionEntity) = viewModelScope.launch {
         repo.updateTransaction(tx)
         emitMessage("Transaction updated and balances recalculated.")
+        scheduleBackgroundSyncIfEligible()
     }
 
     fun deleteTransaction(tx: TransactionEntity) = viewModelScope.launch {
         repo.deleteTransactionAtomically(tx)
         emitMessage("Transaction deleted and balances recalculated.")
+        scheduleBackgroundSyncIfEligible()
     }
 
     // --- EXPORT & BACKUP / RESTORE ---
@@ -526,7 +882,8 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
         }
 
     fun exportBackup(uri: Uri, passphrase: String?) = viewModelScope.launch {
-        container.backupRestoreManager.exportBackupToUri(uri, passphrase)
+        val uid = uiState.value.preferences.activeUserId
+        container.backupRestoreManager.exportBackupToUri(uri, uid, passphrase)
             .onSuccess {
                 settings.setLastBackupMillis(System.currentTimeMillis())
                 emitMessage(it)
@@ -536,7 +893,8 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
 
     fun inspectBackup(uri: Uri, passphrase: String? = null, onNeedsPassphrase: () -> Unit = {}) =
         viewModelScope.launch {
-            container.backupRestoreManager.inspectBackupUri(uri, passphrase)
+            val uid = uiState.value.preferences.activeUserId
+            container.backupRestoreManager.inspectBackupUri(uri, uid, passphrase)
                 .onSuccess { _pendingBackupPreview.value = it }
                 .onFailure { err ->
                     if (err.message == "ENCRYPTED_PASSPHRASE_REQUIRED") {
@@ -553,10 +911,12 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
 
     fun confirmRestoreBackup() = viewModelScope.launch {
         val preview = _pendingBackupPreview.value ?: return@launch
-        container.backupRestoreManager.restoreFromValidatedJson(preview.rawJson)
+        val uid = uiState.value.preferences.activeUserId
+        container.backupRestoreManager.restoreFromValidatedJson(preview.rawJson, uid)
             .onSuccess {
                 _pendingBackupPreview.value = null
                 emitMessage("Backup restored successfully.")
+                scheduleBackgroundSyncIfEligible()
             }
             .onFailure { emitMessage(it.message ?: "Restore failed.") }
     }

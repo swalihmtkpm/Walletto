@@ -1,14 +1,20 @@
 package com.walletto.mt.presentation.profile
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,30 +23,44 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.WorkOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -49,16 +69,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.walletto.mt.core.auth.AuthManager
+import com.walletto.mt.core.auth.GoogleSignInOutcome
+import com.walletto.mt.core.auth.SignedInGoogleUser
+import com.walletto.mt.core.design.StatusBadge
 import com.walletto.mt.core.design.WallettoCard
 import com.walletto.mt.core.design.WallettoColors
 import com.walletto.mt.core.design.WallettoLogoMark
@@ -69,6 +98,13 @@ import com.walletto.mt.data.export.BackupPreview
 import com.walletto.mt.data.export.ExportFormat
 import com.walletto.mt.data.export.ReportType
 import com.walletto.mt.presentation.WallettoUiState
+import kotlinx.coroutines.launch
+
+private tailrec fun Context.findProfileActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findProfileActivity()
+    else -> null
+}
 
 @Composable
 fun ProfileAndSettingsScreen(
@@ -80,14 +116,20 @@ fun ProfileAndSettingsScreen(
     onDisablePin: () -> Unit,
     onToggleBiometric: (Boolean) -> Unit,
     onToggleAutoLock: (Boolean) -> Unit,
+    onToggleBackupReminders: (Boolean) -> Unit,
     onSetLanguage: (String) -> Unit,
     onSetProfileName: (String) -> Unit,
+    onSetProfilePhotoUri: (String) -> Unit,
+    onGoogleSignInSuccess: (SignedInGoogleUser) -> Unit,
+    onSignOut: (Context) -> Unit,
+    onTriggerManualSync: () -> Unit,
     onToggleNotification: (String, Boolean) -> Unit,
     onExportReport: (Uri, ExportFormat, ReportType) -> Unit,
     onExportBackup: (Uri, String?) -> Unit,
     onInspectBackup: (Uri, String?, () -> Unit) -> Unit,
     onConfirmRestore: () -> Unit,
     onDismissRestorePreview: () -> Unit,
+    onNavigateToCashSources: () -> Unit,
     onNavigateToWallets: () -> Unit,
     onNavigateToIncomeFolders: () -> Unit,
     onNavigateToExpenses: () -> Unit,
@@ -96,14 +138,18 @@ fun ProfileAndSettingsScreen(
     onNavigateToCalendar: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val prefs = state.preferences
+    val sync = state.syncState
     val biometricSupported = remember(context) { SecurityManager.canUseBiometric(context) }
 
     var showPinSetupDialog by remember { mutableStateOf(false) }
     var showProfileNameDialog by remember { mutableStateOf(false) }
+    var showSignOutDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
     var showBackupPassphraseDialog by remember { mutableStateOf(false) }
     var showRestorePassphraseDialog by remember { mutableStateOf(false) }
+    var authStatusError by remember { mutableStateOf<String?>(null) }
 
     var selectedExportFormat by remember { mutableStateOf(ExportFormat.PDF) }
     var selectedReportType by remember { mutableStateOf(ReportType.COMPLETE_STATEMENT) }
@@ -111,6 +157,13 @@ fun ProfileAndSettingsScreen(
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
 
     val notifPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+
+    // Zero-permission Android Photo Picker for Profile Picture
+    val profilePhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            onSetProfilePhotoUri(uri.toString())
+        }
+    }
 
     val exportDocLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("*/*")
@@ -147,16 +200,216 @@ fun ProfileAndSettingsScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Brand Profile Header
+        // User Profile & Account Card
         item {
-            WallettoCard(onClick = { showProfileNameDialog = true }) {
+            WallettoCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    WallettoLogoMark(size = 56.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                profilePhotoPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                            .testTag("edit_profile_photo_btn"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (prefs.profilePhotoUri.isNotBlank()) {
+                            AsyncImage(
+                                model = prefs.profilePhotoUri,
+                                contentDescription = "Profile Picture",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize().clip(CircleShape)
+                            )
+                        } else {
+                            WallettoLogoMark(size = 64.dp)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(WallettoColors.PrimaryGreen),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Filled.CameraAlt, contentDescription = "Change Picture", tint = Color.White, modifier = Modifier.size(12.dp))
+                        }
+                    }
+
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Wallettoᵐᵗ", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text(prefs.profileName, style = MaterialTheme.typography.bodyMedium, color = WallettoColors.PrimaryGreen)
-                        Text("YOUR MONEY. YOUR CONTROL. • INR (₹) • Offline-First", style = MaterialTheme.typography.bodySmall, color = WallettoThemeTokens.colors.secondaryText)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = prefs.profileName,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            IconButton(
+                                onClick = { showProfileNameDialog = true },
+                                modifier = Modifier.size(32.dp).testTag("edit_profile_name_btn")
+                            ) {
+                                Icon(Icons.Filled.Edit, contentDescription = "Edit Display Name", tint = WallettoColors.PrimaryGreen, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        Text(
+                            text = if (prefs.isGoogleSignedIn) prefs.userEmail.ifBlank { "Google Account" } else "Guest Mode (Local Device Only)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WallettoColors.PrimaryGreenBright
+                        )
+                        if (prefs.isGoogleSignedIn) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "UID: ${prefs.activeUserId.take(16)}...",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = WallettoThemeTokens.colors.secondaryText
+                            )
+                            if (prefs.accountCreatedAtMillis > 0L) {
+                                Text(
+                                    text = "Account Created: ${DateUtils.formatDate(prefs.accountCreatedAtMillis)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = WallettoThemeTokens.colors.secondaryText
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (authStatusError != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(authStatusError!!, style = MaterialTheme.typography.bodySmall, color = WallettoColors.NegativeRed)
+                }
+
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider(color = WallettoThemeTokens.colors.border.copy(alpha = 0.5f))
+                Spacer(Modifier.height(10.dp))
+
+                if (prefs.isGoogleSignedIn) {
+                    OutlinedButton(
+                        onClick = { showSignOutDialog = true },
+                        border = BorderStroke(1.dp, WallettoColors.NegativeRed.copy(alpha = 0.5f)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("sign_out_btn")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Sign Out", tint = WallettoColors.NegativeRed, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Sign Out (Keeps Local Data Safe)", color = WallettoColors.NegativeRed)
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            val act = context.findProfileActivity() ?: return@Button
+                            authStatusError = null
+                            scope.launch {
+                                when (val res = AuthManager.signInInteractive(act)) {
+                                    is GoogleSignInOutcome.Success -> onGoogleSignInSuccess(res.user)
+                                    GoogleSignInOutcome.Cancelled -> authStatusError = "Google Sign-In cancelled."
+                                    is GoogleSignInOutcome.Error -> authStatusError = res.message
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = WallettoColors.PrimaryGreen),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("profile_google_sign_in_btn")
+                    ) {
+                        Icon(Icons.Filled.VerifiedUser, contentDescription = "Sign in with Google", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Sign in with Google for Cloud Sync")
+                    }
+                }
+            }
+        }
+
+        // Cloud Synchronization Status Card
+        item {
+            WallettoCard(modifier = Modifier.testTag("cloud_sync_card")) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("OFFLINE-FIRST CLOUD SYNC", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
+                    val onlineColor = if (sync.isOnline) WallettoColors.PositiveGreen else WallettoColors.WarningAmber
+                    StatusBadge(if (sync.isOnline) "ONLINE" else "OFFLINE", onlineColor)
+                }
+                Spacer(Modifier.height(10.dp))
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val syncIcon = when {
+                        sync.isSyncing -> Icons.Filled.CloudSync
+                        prefs.isGoogleSignedIn && sync.isOnline -> Icons.Filled.CloudDone
+                        else -> Icons.Filled.CloudOff
+                    }
+                    Icon(
+                        syncIcon,
+                        contentDescription = "Cloud Sync",
+                        tint = if (sync.isOnline && prefs.isGoogleSignedIn) WallettoColors.PrimaryGreenBright else WallettoThemeTokens.colors.secondaryText,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (prefs.isGoogleSignedIn) {
+                                if (sync.isSyncing) "Synchronizing with private cloud..."
+                                else if (sync.lastSyncMillis > 0L) "Last Sync: ${DateUtils.formatDate(sync.lastSyncMillis)}"
+                                else "Not synced yet"
+                            } else {
+                                "Local-Only Guest Storage"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (prefs.isGoogleSignedIn) {
+                                "Pending Queue: ${sync.pendingCount} item(s) • Works 100% offline"
+                            } else {
+                                "Sign in with Google above to sync across Android & Windows."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WallettoThemeTokens.colors.secondaryText
+                        )
+                    }
+                }
+
+                if (sync.isSyncing) {
+                    Spacer(Modifier.height(10.dp))
+                    LinearProgressIndicator(
+                        progress = { sync.progress.coerceIn(0.05f, 1f) },
+                        color = WallettoColors.PrimaryGreen,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                if (!sync.lastError.isNullOrBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = WallettoColors.NegativeRed.copy(alpha = 0.14f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Sync Error: ${sync.lastError}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WallettoColors.NegativeRed,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
+                if (prefs.isGoogleSignedIn) {
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = onTriggerManualSync,
+                        enabled = !sync.isSyncing,
+                        colors = ButtonDefaults.buttonColors(containerColor = WallettoColors.PrimaryGreen),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("manual_sync_now_btn")
+                    ) {
+                        Icon(Icons.Filled.Sync, contentDescription = "Sync Now", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (sync.lastError != null) "Retry Sync Now" else "Sync Now")
                     }
                 }
             }
@@ -167,12 +420,13 @@ fun ProfileAndSettingsScreen(
             WallettoCard {
                 Text("FINANCIAL MODULES", style = MaterialTheme.typography.labelSmall, color = WallettoThemeTokens.colors.secondaryText)
                 Spacer(Modifier.height(8.dp))
+                ModuleLinkRow("Cash Sources", "${state.cashSources.size} custom sources", Icons.Filled.WorkOutline, onNavigateToCashSources)
                 ModuleLinkRow("Wallets & Internal Transfers", "${state.wallets.size} wallets", Icons.Filled.AccountBalanceWallet, onNavigateToWallets)
                 ModuleLinkRow("Income Folders & Pending", "${state.incomeFolders.size} folders", Icons.Filled.FolderSpecial, onNavigateToIncomeFolders)
                 ModuleLinkRow("Expenses & Categories", "${state.expenseCategories.size} categories", Icons.Filled.ReceiptLong, onNavigateToExpenses)
                 ModuleLinkRow("Budgets & Alerts", "${state.snapshot.budgetSummaries.size} active", Icons.Filled.PieChart, onNavigateToBudgets)
                 ModuleLinkRow("Financial Analytics", "Charts & cash flow", Icons.Filled.Analytics, onNavigateToAnalytics)
-                ModuleLinkRow("Financial Calendar", "Transactions & due dates", Icons.Filled.CalendarMonth, onNavigateToCalendar)
+                ModuleLinkRow("Expected Payment Calendar", "Upcoming, pending & overdue dates", Icons.Filled.CalendarMonth, onNavigateToCalendar)
             }
         }
 
@@ -252,7 +506,15 @@ fun ProfileAndSettingsScreen(
                     "Last backup: ${DateUtils.formatDate(prefs.lastBackupMillis)}"
                 } else "No backup created yet"
                 Text(lastBackupText, style = MaterialTheme.typography.bodySmall, color = WallettoThemeTokens.colors.secondaryText)
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(6.dp))
+                SettingToggleRow(
+                    title = "Backup Reminders",
+                    subtitle = "Remind me every 14 days to save a local JSON backup",
+                    checked = prefs.backupRemindersEnabled,
+                    onCheckedChange = onToggleBackupReminders,
+                    testTag = "toggle_backup_reminders"
+                )
+                Spacer(Modifier.height(8.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = { showBackupPassphraseDialog = true },
@@ -288,7 +550,7 @@ fun ProfileAndSettingsScreen(
                         }
                     }
                 }
-                SettingToggleRow("Pending Earnings", "Reminders for unpaid invoices", prefs.notifyPendingEarnings, { onToggleNotification("pending", it) })
+                SettingToggleRow("Pending Earnings", "Reminders for unpaid Cash Sources & invoices", prefs.notifyPendingEarnings, { onToggleNotification("pending", it) })
                 SettingToggleRow("Overdue Payments", "Alerts when due dates pass", prefs.notifyOverduePayments, { onToggleNotification("overdue", it) })
                 SettingToggleRow("Debt Repayments", "Upcoming lending & borrowing due dates", prefs.notifyDebtRepayments, { onToggleNotification("debts", it) })
                 SettingToggleRow("Budget Warnings", "50%, 75%, 90% & 100% spend alerts", prefs.notifyBudgetWarnings, { onToggleNotification("budgets", it) })
@@ -319,6 +581,27 @@ fun ProfileAndSettingsScreen(
                 }
             }
         }
+    }
+
+    // Sign Out Confirmation Dialog
+    if (showSignOutDialog) {
+        AlertDialog(
+            onDismissRequest = { showSignOutDialog = false },
+            title = { Text("Sign Out of Google Account?") },
+            text = {
+                Text("Your local financial data will NOT be deleted. It remains safely isolated on this device and will automatically restore when you sign back in.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSignOutDialog = false
+                        onSignOut(context)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = WallettoColors.NegativeRed)
+                ) { Text("Sign Out") }
+            },
+            dismissButton = { TextButton(onClick = { showSignOutDialog = false }) { Text("Cancel") } }
+        )
     }
 
     // Set PIN Dialog
@@ -370,8 +653,8 @@ fun ProfileAndSettingsScreen(
         var name by remember { mutableStateOf(prefs.profileName) }
         AlertDialog(
             onDismissRequest = { showProfileNameDialog = false },
-            title = { Text("Account Display Name") },
-            text = { OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true) },
+            title = { Text("Edit Display Name") },
+            text = { OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Full Name") }, singleLine = true) },
             confirmButton = {
                 TextButton(onClick = { onSetProfileName(name); showProfileNameDialog = false }) {
                     Text("Save", color = WallettoColors.PrimaryGreen)
@@ -485,7 +768,7 @@ fun ProfileAndSettingsScreen(
         )
     }
 
-    // Validated Backup Restore Confirmation Dialog (Never overwrites without explicit confirmation!)
+    // Validated Backup Restore Confirmation Dialog
     pendingBackupPreview?.let { preview ->
         AlertDialog(
             onDismissRequest = onDismissRestorePreview,
@@ -493,17 +776,18 @@ fun ProfileAndSettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        "Restoring will replace your current local database with this validated backup:",
+                        "Restoring will merge this validated backup into your current active account without deleting other accounts:",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Text("• Schema Version: v${preview.schemaVersion}", style = MaterialTheme.typography.bodySmall)
                     Text("• Integrity Checksum: ${if (preview.checksumValid) "Verified" else "Warning: Modified"}", style = MaterialTheme.typography.bodySmall)
                     Text("• Wallets: ${preview.walletCount} | Transactions: ${preview.transactionCount}", style = MaterialTheme.typography.bodySmall)
-                    Text("• Earnings: ${preview.earningCount} | Savings Goals: ${preview.savingsGoalCount}", style = MaterialTheme.typography.bodySmall)
+                    Text("• Cash Sources: ${preview.cashSourceCount} | Cash Earnings: ${preview.cashEarningCount}", style = MaterialTheme.typography.bodySmall)
+                    Text("• Income Earnings: ${preview.earningCount} | Savings Goals: ${preview.savingsGoalCount}", style = MaterialTheme.typography.bodySmall)
                     Text("• Lendings: ${preview.lendingCount} | Borrowings: ${preview.borrowingCount}", style = MaterialTheme.typography.bodySmall)
                     if (preview.duplicateTransactionCount > 0) {
                         Text(
-                            "Duplicate check: ${preview.duplicateTransactionCount} transaction IDs already exist locally and will be cleanly replaced.",
+                            "Duplicate check: ${preview.duplicateTransactionCount} matching transaction records will be cleanly updated without duplication.",
                             style = MaterialTheme.typography.bodySmall,
                             color = WallettoColors.WarningAmber
                         )
@@ -567,7 +851,7 @@ private fun SettingToggleRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(checkedThumbColor = androidx.compose.ui.graphics.Color.White, checkedTrackColor = WallettoColors.PrimaryGreen),
+            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = WallettoColors.PrimaryGreen),
             modifier = if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier
         )
     }
