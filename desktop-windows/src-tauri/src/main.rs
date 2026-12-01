@@ -234,14 +234,17 @@ fn save_cash_source(
 #[tauri::command]
 fn reorder_cash_source(user_id: String, id: i64, delta: i64, state: State<DbState>) -> Result<(), String> {
     let conn = state.0.lock().map_err(|e| e.to_string())?;
-    let mut stmt = conn
-        .prepare("SELECT id FROM cash_sources WHERE user_id=?1 AND is_deleted=0 ORDER BY sort_order ASC, id ASC")
-        .map_err(|e| e.to_string())?;
-    let mut ids: Vec<i64> = stmt
-        .query_map(params![user_id], |r| r.get(0))
-        .map_err(|e| e.to_string())?
-        .filter_map(Result::ok)
-        .collect();
+    let mut ids: Vec<i64> = {
+        let mut stmt = conn
+            .prepare("SELECT id FROM cash_sources WHERE user_id=?1 AND is_deleted=0 ORDER BY sort_order ASC, id ASC")
+            .map_err(|e| e.to_string())?;
+        let rows: Vec<i64> = stmt
+            .query_map(params![user_id], |r| r.get(0))
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .collect();
+        rows
+    };
     if let Some(pos) = ids.iter().position(|x| *x == id) {
         let target = (pos as i64 + delta).clamp(0, (ids.len() as i64 - 1).max(0)) as usize;
         if target != pos {
@@ -425,10 +428,12 @@ fn delete_cash_earning(user_id: String, id: i64, state: State<DbState>) -> Resul
         let mut stmt = tx
             .prepare("SELECT transaction_id FROM cash_earning_payments WHERE cash_earning_id=?1 AND user_id=?2 AND is_deleted=0")
             .map_err(|e| e.to_string())?;
-        stmt.query_map(params![id, user_id], |r| r.get(0))
+        let rows: Vec<i64> = stmt
+            .query_map(params![id, user_id], |r| r.get(0))
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok)
-            .collect()
+            .collect();
+        rows
     };
     for tid in tx_ids {
         let _ = tx.execute(
@@ -979,10 +984,12 @@ fn delete_folder_earning(user_id: String, id: i64, state: State<DbState>) -> Res
         let mut stmt = tx
             .prepare("SELECT transaction_id FROM earning_payments WHERE earning_id=?1 AND user_id=?2 AND is_deleted=0")
             .map_err(|e| e.to_string())?;
-        stmt.query_map(params![id, user_id], |r| r.get(0))
+        let rows: Vec<i64> = stmt
+            .query_map(params![id, user_id], |r| r.get(0))
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok)
-            .collect()
+            .collect();
+        rows
     };
     for tid in tx_ids {
         let _ = tx.execute(
@@ -1015,8 +1022,15 @@ fn delete_lending(user_id: String, id: i64, state: State<DbState>) -> Result<(),
         let _ = tx.execute("UPDATE transactions SET is_deleted=1, sync_status=?1, version=version+1, updated_at=?2 WHERE id=?3", params![st, now, tid]);
     }
     let rep_txs: Vec<i64> = {
-        let mut stmt = tx.prepare("SELECT transaction_id FROM lending_repayments WHERE lending_id=?1 AND user_id=?2 AND is_deleted=0").map_err(|e| e.to_string())?;
-        stmt.query_map(params![id, user_id], |r| r.get(0)).map_err(|e| e.to_string())?.filter_map(Result::ok).collect()
+        let mut stmt = tx
+            .prepare("SELECT transaction_id FROM lending_repayments WHERE lending_id=?1 AND user_id=?2 AND is_deleted=0")
+            .map_err(|e| e.to_string())?;
+        let rows: Vec<i64> = stmt
+            .query_map(params![id, user_id], |r| r.get(0))
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .collect();
+        rows
     };
     for tid in rep_txs {
         let _ = tx.execute("UPDATE transactions SET is_deleted=1, sync_status=?1, version=version+1, updated_at=?2 WHERE id=?3", params![st, now, tid]);
@@ -1040,8 +1054,15 @@ fn delete_borrowing(user_id: String, id: i64, state: State<DbState>) -> Result<(
         let _ = tx.execute("UPDATE transactions SET is_deleted=1, sync_status=?1, version=version+1, updated_at=?2 WHERE id=?3", params![st, now, tid]);
     }
     let rep_txs: Vec<i64> = {
-        let mut stmt = tx.prepare("SELECT transaction_id FROM borrowing_repayments WHERE borrowing_id=?1 AND user_id=?2 AND is_deleted=0").map_err(|e| e.to_string())?;
-        stmt.query_map(params![id, user_id], |r| r.get(0)).map_err(|e| e.to_string())?.filter_map(Result::ok).collect()
+        let mut stmt = tx
+            .prepare("SELECT transaction_id FROM borrowing_repayments WHERE borrowing_id=?1 AND user_id=?2 AND is_deleted=0")
+            .map_err(|e| e.to_string())?;
+        let rows: Vec<i64> = stmt
+            .query_map(params![id, user_id], |r| r.get(0))
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .collect();
+        rows
     };
     for tid in rep_txs {
         let _ = tx.execute("UPDATE transactions SET is_deleted=1, sync_status=?1, version=version+1, updated_at=?2 WHERE id=?3", params![st, now, tid]);
@@ -1116,5 +1137,5 @@ fn main() {
             apply_remote_sync
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Wallettoᵐᵗ Desktop");
+        .expect("error while running Walletto Desktop");
 }

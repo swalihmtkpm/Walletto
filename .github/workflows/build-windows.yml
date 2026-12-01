@@ -47,11 +47,22 @@ jobs:
       - name: Setup Rust Stable
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "desktop-windows/src-tauri"
+
       - name: Install Tauri CLI dependencies
         run: npm install
 
-      - name: Validate Desktop JS & Build Windows NSIS (.exe) & MSI Installers
-        run: npm run build
+      - name: Validate JS & Prepare Frontend Dist
+        run: npm run check && npm run prepare-dist
+
+      - name: Generate Windows App Icons
+        run: npm run icons
+
+      - name: Build Windows NSIS (.exe) & MSI Installers
+        run: npx tauri build
 
       - name: Upload Windows Installer Artifacts
         uses: actions/upload-artifact@v4

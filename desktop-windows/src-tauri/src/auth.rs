@@ -238,15 +238,21 @@ pub fn run_google_sign_in_loopback(
         return Err("Firebase configuration is missing. Open Profile -> Cloud Setup to load app/google-services.json.".to_string());
     }
 
-    let listener = TcpListener::bind("127.0.0.1:0")
+    let listener_v4 = TcpListener::bind("127.0.0.1:0")
         .map_err(|e| format!("Failed to start local sign-in server: {}", e))?;
-    let port = listener
+    let port = listener_v4
         .local_addr()
         .map_err(|e| e.to_string())?
         .port();
-    listener
+    listener_v4
         .set_nonblocking(true)
         .map_err(|e| e.to_string())?;
+
+    // Best-effort IPv6 loopback listener on the same port for Windows 11 browsers resolving localhost -> ::1
+    let listener_v6 = TcpListener::bind(format!("[::1]:{port}")).ok();
+    if let Some(ref l6) = listener_v6 {
+        let _ = l6.set_nonblocking(true);
+    }
 
     let login_url = format!("http://localhost:{port}/login");
     open_system_browser(&login_url)?;
@@ -255,46 +261,56 @@ pub fn run_google_sign_in_loopback(
     let deadline = Instant::now() + Duration::from_secs(240);
 
     while Instant::now() < deadline {
-        match listener.accept() {
-            Ok((mut stream, _)) => {
-                let _ = stream.set_nonblocking(false);
-                if let Ok((method, path, body)) = read_http_request(&mut stream) {
-                    if method == "GET" && (path == "/" || path.starts_with("/login")) {
-                        write_http_response(
-                            &mut stream,
-                            "200 OK",
-                            "text/html; charset=utf-8",
-                            html_page.as_bytes(),
-                        );
-                    } else if method == "POST" && path == "/complete" {
-                        match serde_json::from_slice::<GoogleAuthResult>(&body) {
-                            Ok(result) if !result.uid.trim().is_empty() => {
-                                write_http_response(
-                                    &mut stream,
-                                    "200 OK",
-                                    "application/json",
-                                    br#"{"ok":true}"#,
-                                );
-                                return Ok(result);
-                            }
-                            _ => {
-                                write_http_response(
-                                    &mut stream,
-                                    "400 Bad Request",
-                                    "application/json",
-                                    br#"{"ok":false,"error":"Invalid auth payload"}"#,
-                                );
-                            }
-                        }
-                    } else {
-                        write_http_response(&mut stream, "404 Not Found", "text/plain", b"Not Found");
-                    }
+        let mut accepted = None;
+        match listener_v4.accept() {
+            Ok((stream, _)) => accepted = Some(stream),
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(e) => return Err(format!("Local sign-in server error: {}", e)),
+        }
+        if accepted.is_none() {
+            if let Some(ref l6) = listener_v6 {
+                if let Ok((stream, _)) = l6.accept() {
+                    accepted = Some(stream);
                 }
             }
-            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(80));
+        }
+
+        if let Some(mut stream) = accepted {
+            let _ = stream.set_nonblocking(false);
+            if let Ok((method, path, body)) = read_http_request(&mut stream) {
+                if method == "GET" && (path == "/" || path.starts_with("/login")) {
+                    write_http_response(
+                        &mut stream,
+                        "200 OK",
+                        "text/html; charset=utf-8",
+                        html_page.as_bytes(),
+                    );
+                } else if method == "POST" && path == "/complete" {
+                    match serde_json::from_slice::<GoogleAuthResult>(&body) {
+                        Ok(result) if !result.uid.trim().is_empty() => {
+                            write_http_response(
+                                &mut stream,
+                                "200 OK",
+                                "application/json",
+                                br#"{"ok":true}"#,
+                            );
+                            return Ok(result);
+                        }
+                        _ => {
+                            write_http_response(
+                                &mut stream,
+                                "400 Bad Request",
+                                "application/json",
+                                br#"{"ok":false,"error":"Invalid auth payload"}"#,
+                            );
+                        }
+                    }
+                } else {
+                    write_http_response(&mut stream, "404 Not Found", "text/plain", b"Not Found");
+                }
             }
-            Err(e) => return Err(format!("Local sign-in server error: {}", e)),
+        } else {
+            std::thread::sleep(Duration::from_millis(60));
         }
     }
 
