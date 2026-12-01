@@ -1,6 +1,7 @@
 package com.walletto.mt
 
 import android.app.Application
+import com.google.firebase.FirebaseApp
 import com.walletto.mt.core.database.WallettoDatabase
 import com.walletto.mt.core.notifications.FinanceReminderWorker
 import com.walletto.mt.core.security.SettingsDataStore
@@ -32,6 +33,11 @@ class WallettoApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        runCatching {
+            if (FirebaseApp.getApps(this).isEmpty()) {
+                FirebaseApp.initializeApp(this)
+            }
+        }
         container = AppContainer(this)
         FinanceReminderWorker.ensureChannel(this)
         FinanceReminderWorker.schedule(this)

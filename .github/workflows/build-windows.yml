@@ -3,8 +3,11 @@ name: Build Walletto Windows Installer (.exe & .msi)
 on:
   workflow_dispatch:
   push:
+    branches: [ main, master ]
     paths:
       - "desktop-windows/**"
+      - "app/google-services.json"
+      - "app/src/main/res/values/firebase_applet_config.xml"
       - ".github/workflows/build-windows.yml"
 
 jobs:
@@ -18,6 +21,24 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      - name: Restore Firebase google-services.json from secret if configured
+        working-directory: .
+        shell: pwsh
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if (-not (Test-Path "app/google-services.json") -and $env:GOOGLE_SERVICES_JSON_BASE64) {
+            $clean = $env:GOOGLE_SERVICES_JSON_BASE64 -replace '\s', ''
+            [IO.File]::WriteAllBytes("app/google-services.json", [Convert]::FromBase64String($clean))
+            Write-Host "Restored app/google-services.json from secret."
+          }
+          if (Test-Path "app/google-services.json") {
+            Add-Content $env:GITHUB_STEP_SUMMARY "Firebase config: PRESENT (Google Sign-In & Cloud Sync enabled in Windows .exe)"
+          } else {
+            Write-Warning "app/google-services.json is missing. Add GOOGLE_SERVICES_JSON_BASE64 secret to bundle Firebase config into the Windows .exe."
+            Add-Content $env:GITHUB_STEP_SUMMARY "Firebase config: MISSING (You can also import google-services.json inside Desktop Profile -> Cloud Setup)"
+          }
+
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
@@ -29,7 +50,7 @@ jobs:
       - name: Install Tauri CLI dependencies
         run: npm install
 
-      - name: Build Windows NSIS (.exe) & MSI Installers
+      - name: Validate Desktop JS & Build Windows NSIS (.exe) & MSI Installers
         run: npm run build
 
       - name: Upload Windows Installer Artifacts
@@ -40,3 +61,4 @@ jobs:
             desktop-windows/src-tauri/target/release/bundle/nsis/*.exe
             desktop-windows/src-tauri/target/release/bundle/msi/*.msi
           if-no-files-found: error
+          retention-days: 30

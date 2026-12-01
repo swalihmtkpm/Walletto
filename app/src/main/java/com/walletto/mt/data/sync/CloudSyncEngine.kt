@@ -84,7 +84,7 @@ class CloudSyncEngine(
     private val appContext: Context = context.applicationContext
 
     private val firestoreOrNull: FirebaseFirestore? by lazy {
-        if (FirebaseApp.getApps(appContext).isEmpty()) return@lazy null
+        if (!com.walletto.mt.core.auth.AuthManager.ensureFirebaseInitialized(appContext)) return@lazy null
         runCatching {
             val resId = appContext.resources.getIdentifier(
                 "firestore_database_id",
@@ -102,7 +102,7 @@ class CloudSyncEngine(
             ?: throw IllegalStateException("Firebase Cloud Sync is not configured in this build.")
 
     private val authOrNull get() = runCatching {
-        if (FirebaseApp.getApps(appContext).isEmpty()) null else Firebase.auth
+        if (!com.walletto.mt.core.auth.AuthManager.ensureFirebaseInitialized(appContext)) null else Firebase.auth
     }.getOrNull()
 
     private val syncMutex = Mutex()
@@ -685,12 +685,31 @@ class CloudSyncEngine(
         val remoteTransactions = fetchCollectionDocs(userId, SyncCollections.TRANSACTIONS)
         val remoteCashEarnings = fetchCollectionDocs(userId, SyncCollections.CASH_EARNINGS)
         val remoteCashPayments = fetchCollectionDocs(userId, SyncCollections.CASH_EARNING_PAYMENTS)
+        val remoteEarnings = fetchCollectionDocs(userId, SyncCollections.EARNINGS)
+        val remoteEarningPayments = fetchCollectionDocs(userId, SyncCollections.EARNING_PAYMENTS)
+        val remoteLendings = fetchCollectionDocs(userId, SyncCollections.LENDINGS)
+        val remoteLendingRepayments = fetchCollectionDocs(userId, SyncCollections.LENDING_REPAYMENTS)
+        val remoteBorrowings = fetchCollectionDocs(userId, SyncCollections.BORROWINGS)
+        val remoteBorrowingRepayments = fetchCollectionDocs(userId, SyncCollections.BORROWING_REPAYMENTS)
+        val remoteSavingsTransactions = fetchCollectionDocs(userId, SyncCollections.SAVINGS_TRANSACTIONS)
         val remoteBudgets = fetchCollectionDocs(userId, SyncCollections.BUDGETS)
 
         db.withTransaction {
-            // Merge Wallets
+            val walletIdMap = mutableMapOf<Long, Long>()
+            val sourceIdMap = mutableMapOf<Long, Long>()
+            val folderIdMap = mutableMapOf<Long, Long>()
+            val categoryIdMap = mutableMapOf<Long, Long>()
+            val goalIdMap = mutableMapOf<Long, Long>()
+            val txIdMap = mutableMapOf<Long, Long>()
+            val cashEarningIdMap = mutableMapOf<Long, Long>()
+            val earningIdMap = mutableMapOf<Long, Long>()
+            val lendingIdMap = mutableMapOf<Long, Long>()
+            val borrowingIdMap = mutableMapOf<Long, Long>()
+
+            // 1. Merge Wallets
             for (doc in remoteWallets) {
                 val syncId = doc.id
+                val remoteLocalId = doc.getLong("localId")
                 val rVer = (doc.getLong("version") ?: 1L).toInt()
                 val rUpd = doc.getLong("clientUpdatedAtMillis") ?: 0L
                 val existing = db.walletDao().getBySyncId(userId, syncId)
@@ -698,7 +717,7 @@ class CloudSyncEngine(
                     existing?.let { SyncMetadataSnapshot(it.syncId, it.version, it.updatedAt, it.syncStatus, it.isDeleted) },
                     rVer, rUpd
                 )
-                if (decision == MergeDecision.APPLY_REMOTE) {
+                val localId = if (decision == MergeDecision.APPLY_REMOTE) {
                     val entity = WalletEntity(
                         id = existing?.id ?: 0L,
                         name = doc.getString("name") ?: "Wallet",
@@ -716,14 +735,23 @@ class CloudSyncEngine(
                         version = rVer,
                         isDeleted = doc.getBoolean("deleted") ?: false
                     )
-                    if (existing != null) db.walletDao().update(entity) else db.walletDao().insert(entity)
                     applied++
+                    if (existing != null) {
+                        db.walletDao().update(entity)
+                        existing.id
+                    } else {
+                        db.walletDao().insert(entity)
+                    }
+                } else {
+                    existing?.id
                 }
+                if (remoteLocalId != null && localId != null) walletIdMap[remoteLocalId] = localId
             }
 
-            // Merge Cash Sources
+            // 2. Merge Cash Sources
             for (doc in remoteCashSources) {
                 val syncId = doc.id
+                val remoteLocalId = doc.getLong("localId")
                 val rVer = (doc.getLong("version") ?: 1L).toInt()
                 val rUpd = doc.getLong("clientUpdatedAtMillis") ?: 0L
                 val existing = db.cashSourceDao().getBySyncId(userId, syncId)
@@ -731,7 +759,7 @@ class CloudSyncEngine(
                     existing?.let { SyncMetadataSnapshot(it.syncId, it.version, it.updatedAt, it.syncStatus, it.isDeleted) },
                     rVer, rUpd
                 )
-                if (decision == MergeDecision.APPLY_REMOTE) {
+                val localId = if (decision == MergeDecision.APPLY_REMOTE) {
                     val entity = CashSourceEntity(
                         id = existing?.id ?: 0L,
                         name = doc.getString("name") ?: "Cash Source",
@@ -748,14 +776,23 @@ class CloudSyncEngine(
                         version = rVer,
                         isDeleted = doc.getBoolean("deleted") ?: false
                     )
-                    if (existing != null) db.cashSourceDao().update(entity) else db.cashSourceDao().insert(entity)
                     applied++
+                    if (existing != null) {
+                        db.cashSourceDao().update(entity)
+                        existing.id
+                    } else {
+                        db.cashSourceDao().insert(entity)
+                    }
+                } else {
+                    existing?.id
                 }
+                if (remoteLocalId != null && localId != null) sourceIdMap[remoteLocalId] = localId
             }
 
-            // Merge Income Folders
+            // 3. Merge Income Folders
             for (doc in remoteIncomeFolders) {
                 val syncId = doc.id
+                val remoteLocalId = doc.getLong("localId")
                 val rVer = (doc.getLong("version") ?: 1L).toInt()
                 val rUpd = doc.getLong("clientUpdatedAtMillis") ?: 0L
                 val existing = db.incomeFolderDao().getBySyncId(userId, syncId)
@@ -763,7 +800,7 @@ class CloudSyncEngine(
                     existing?.let { SyncMetadataSnapshot(it.syncId, it.version, it.updatedAt, it.syncStatus, it.isDeleted) },
                     rVer, rUpd
                 )
-                if (decision == MergeDecision.APPLY_REMOTE) {
+                val localId = if (decision == MergeDecision.APPLY_REMOTE) {
                     val entity = IncomeFolderEntity(
                         id = existing?.id ?: 0L,
                         name = doc.getString("name") ?: "Income",
@@ -780,14 +817,23 @@ class CloudSyncEngine(
                         version = rVer,
                         isDeleted = doc.getBoolean("deleted") ?: false
                     )
-                    if (existing != null) db.incomeFolderDao().update(entity) else db.incomeFolderDao().insert(entity)
                     applied++
+                    if (existing != null) {
+                        db.incomeFolderDao().update(entity)
+                        existing.id
+                    } else {
+                        db.incomeFolderDao().insert(entity)
+                    }
+                } else {
+                    existing?.id
                 }
+                if (remoteLocalId != null && localId != null) folderIdMap[remoteLocalId] = localId
             }
 
-            // Merge Expense Categories
+            // 4. Merge Expense Categories
             for (doc in remoteExpenseCats) {
                 val syncId = doc.id
+                val remoteLocalId = doc.getLong("localId")
                 val rVer = (doc.getLong("version") ?: 1L).toInt()
                 val rUpd = doc.getLong("clientUpdatedAtMillis") ?: 0L
                 val existing = db.expenseCategoryDao().getBySyncId(userId, syncId)
@@ -795,7 +841,7 @@ class CloudSyncEngine(
                     existing?.let { SyncMetadataSnapshot(it.syncId, it.version, it.updatedAt, it.syncStatus, it.isDeleted) },
                     rVer, rUpd
                 )
-                if (decision == MergeDecision.APPLY_REMOTE) {
+                val localId = if (decision == MergeDecision.APPLY_REMOTE) {
                     val entity = ExpenseCategoryEntity(
                         id = existing?.id ?: 0L,
                         name = doc.getString("name") ?: "Category",
@@ -812,14 +858,23 @@ class CloudSyncEngine(
                         version = rVer,
                         isDeleted = doc.getBoolean("deleted") ?: false
                     )
-                    if (existing != null) db.expenseCategoryDao().update(entity) else db.expenseCategoryDao().insert(entity)
                     applied++
+                    if (existing != null) {
+                        db.expenseCategoryDao().update(entity)
+                        existing.id
+                    } else {
+                        db.expenseCategoryDao().insert(entity)
+                    }
+                } else {
+                    existing?.id
                 }
+                if (remoteLocalId != null && localId != null) categoryIdMap[remoteLocalId] = localId
             }
 
-            // Merge Savings Goals
+            // 5. Merge Savings Goals
             for (doc in remoteSavingsGoals) {
                 val syncId = doc.id
+                val remoteLocalId = doc.getLong("localId")
                 val rVer = (doc.getLong("version") ?: 1L).toInt()
                 val rUpd = doc.getLong("clientUpdatedAtMillis") ?: 0L
                 val existing = db.savingsGoalDao().getBySyncId(userId, syncId)
@@ -827,7 +882,7 @@ class CloudSyncEngine(
                     existing?.let { SyncMetadataSnapshot(it.syncId, it.version, it.updatedAt, it.syncStatus, it.isDeleted) },
                     rVer, rUpd
                 )
-                if (decision == MergeDecision.APPLY_REMOTE) {
+                val localId = if (decision == MergeDecision.APPLY_REMOTE) {
                     val entity = SavingsGoalEntity(
                         id = existing?.id ?: 0L,
                         name = doc.getString("name") ?: "Savings",
@@ -848,19 +903,53 @@ class CloudSyncEngine(
                         version = rVer,
                         isDeleted = doc.getBoolean("deleted") ?: false
                     )
-                    if (existing != null) db.savingsGoalDao().update(entity) else db.savingsGoalDao().insert(entity)
                     applied++
+                    if (existing != null) {
+                        db.savingsGoalDao().update(entity)
+                        existing.id
+                    } else {
+                        db.savingsGoalDao().insert(entity)
+                    }
+                } else {
+                    existing?.id
                 }
+                if (remoteLocalId != null && localId != null) goalIdMap[remoteLocalId] = localId
             }
 
-            val fallbackWalletId = db.walletDao().getAllWalletsSync(userId).firstOrNull()?.id
-            val validWalletIds = db.walletDao().getAllWalletsSync(userId).map { it.id }.toSet()
+            val allWallets = db.walletDao().getAllWalletsSync(userId)
+            val fallbackWalletId = allWallets.firstOrNull()?.id
+            val validWalletIds = allWallets.map { it.id }.toSet()
             val validSourceIds = db.cashSourceDao().getAllSync(userId).map { it.id }.toSet()
+            val validFolderIds = db.incomeFolderDao().getAllSync(userId).map { it.id }.toSet()
+            val validCategoryIds = db.expenseCategoryDao().getAllSync(userId).map { it.id }.toSet()
+            val validGoalIds = db.savingsGoalDao().getAllSync(userId).map { it.id }.toSet()
 
-            // Merge Transactions (guarding FK integrity)
+            fun mapWallet(raw: Long?): Long? {
+                if (raw == null) return null
+                return walletIdMap[raw]?.takeIf { it in validWalletIds } ?: raw.takeIf { it in validWalletIds }
+            }
+            fun mapSource(raw: Long?): Long? {
+                if (raw == null) return null
+                return sourceIdMap[raw]?.takeIf { it in validSourceIds } ?: raw.takeIf { it in validSourceIds }
+            }
+            fun mapFolder(raw: Long?): Long? {
+                if (raw == null) return null
+                return folderIdMap[raw]?.takeIf { it in validFolderIds } ?: raw.takeIf { it in validFolderIds }
+            }
+            fun mapCategory(raw: Long?): Long? {
+                if (raw == null) return null
+                return categoryIdMap[raw]?.takeIf { it in validCategoryIds } ?: raw.takeIf { it in validCategoryIds }
+            }
+            fun mapGoal(raw: Long?): Long? {
+                if (raw == null) return null
+                return goalIdMap[raw]?.takeIf { it in validGoalIds } ?: raw.takeIf { it in validGoalIds }
+            }
+
+            // 6. Merge Transactions (preserving FK integrity)
             if (fallbackWalletId != null) {
                 for (doc in remoteTransactions) {
                     val syncId = doc.id
+                    val remoteLocalId = doc.getLong("localId")
                     val rVer = (doc.getLong("version") ?: 1L).toInt()
                     val rUpd = doc.getLong("clientUpdatedAtMillis") ?: 0L
                     val existing = db.transactionDao().getBySyncId(userId, syncId)
@@ -868,11 +957,9 @@ class CloudSyncEngine(
                         existing?.let { SyncMetadataSnapshot(it.syncId, it.version, it.updatedAt, it.syncStatus, it.isDeleted) },
                         rVer, rUpd
                     )
-                    if (decision == MergeDecision.APPLY_REMOTE) {
-                        val rawWalletId = doc.getLong("walletId") ?: fallbackWalletId
-                        val safeWalletId = if (rawWalletId in validWalletIds) rawWalletId else fallbackWalletId
-                        val rawTarget = doc.getLong("targetWalletId")
-                        val safeTarget = rawTarget?.takeIf { it in validWalletIds }
+                    val localId = if (decision == MergeDecision.APPLY_REMOTE) {
+                        val safeWalletId = mapWallet(doc.getLong("walletId")) ?: fallbackWalletId
+                        val safeTarget = mapWallet(doc.getLong("targetWalletId"))
                         val entity = TransactionEntity(
                             id = existing?.id ?: 0L,
                             type = doc.getString("type") ?: "EXPENSE",
@@ -880,9 +967,9 @@ class CloudSyncEngine(
                             dateMillis = doc.getLong("dateMillis") ?: rUpd,
                             walletId = safeWalletId,
                             targetWalletId = safeTarget,
-                            categoryId = doc.getLong("categoryId"),
-                            folderId = doc.getLong("folderId"),
-                            cashSourceId = doc.getLong("cashSourceId"),
+                            categoryId = mapCategory(doc.getLong("categoryId")),
+                            folderId = mapFolder(doc.getLong("folderId")),
+                            cashSourceId = mapSource(doc.getLong("cashSourceId")),
                             referenceId = doc.getLong("referenceId"),
                             relatedPerson = doc.getString("relatedPerson") ?: "",
                             description = doc.getString("description") ?: "",
@@ -896,17 +983,26 @@ class CloudSyncEngine(
                             version = rVer,
                             isDeleted = doc.getBoolean("deleted") ?: false
                         )
-                        if (existing != null) db.transactionDao().update(entity) else db.transactionDao().insert(entity)
                         applied++
+                        if (existing != null) {
+                            db.transactionDao().update(entity)
+                            existing.id
+                        } else {
+                            db.transactionDao().insert(entity)
+                        }
+                    } else {
+                        existing?.id
                     }
+                    if (remoteLocalId != null && localId != null) txIdMap[remoteLocalId] = localId
                 }
             }
 
-            // Merge Cash Earnings
+            // 7. Merge Cash Earnings
             val fallbackSourceId = validSourceIds.firstOrNull()
             if (fallbackSourceId != null) {
                 for (doc in remoteCashEarnings) {
                     val syncId = doc.id
+                    val remoteLocalId = doc.getLong("localId")
                     val rVer = (doc.getLong("version") ?: 1L).toInt()
                     val rUpd = doc.getLong("clientUpdatedAtMillis") ?: 0L
                     val existing = db.cashEarningDao().getBySyncId(userId, syncId)
@@ -914,9 +1010,8 @@ class CloudSyncEngine(
                         existing?.let { SyncMetadataSnapshot(it.syncId, it.version, it.updatedAt, it.syncStatus, it.isDeleted) },
                         rVer, rUpd
                     )
-                    if (decision == MergeDecision.APPLY_REMOTE) {
-                        val rawSource = doc.getLong("sourceId") ?: fallbackSourceId
-                        val safeSource = if (rawSource in validSourceIds) rawSource else fallbackSourceId
+                    val localId = if (decision == MergeDecision.APPLY_REMOTE) {
+                        val safeSource = mapSource(doc.getLong("sourceId")) ?: fallbackSourceId
                         val entity = CashEarningEntity(
                             id = existing?.id ?: 0L,
                             sourceId = safeSource,
@@ -928,7 +1023,7 @@ class CloudSyncEngine(
                             expectedPaymentDateMillis = doc.getLong("expectedPaymentDateMillis"),
                             actualPaymentDateMillis = doc.getLong("actualPaymentDateMillis"),
                             status = doc.getString("status") ?: "PENDING",
-                            destinationWalletId = doc.getLong("destinationWalletId"),
+                            destinationWalletId = mapWallet(doc.getLong("destinationWalletId")),
                             paymentMethod = doc.getString("paymentMethod") ?: "Cash",
                             notes = doc.getString("notes") ?: "",
                             createdAt = existing?.createdAt ?: rUpd,
@@ -939,13 +1034,21 @@ class CloudSyncEngine(
                             version = rVer,
                             isDeleted = doc.getBoolean("deleted") ?: false
                         )
-                        if (existing != null) db.cashEarningDao().update(entity) else db.cashEarningDao().insert(entity)
                         applied++
+                        if (existing != null) {
+                            db.cashEarningDao().update(entity)
+                            existing.id
+                        } else {
+                            db.cashEarningDao().insert(entity)
+                        }
+                    } else {
+                        existing?.id
                     }
+                    if (remoteLocalId != null && localId != null) cashEarningIdMap[remoteLocalId] = localId
                 }
             }
 
-            // Merge Cash Earning Payments
+            // 8. Merge Cash Earning Payments
             val validCashEarningIds = db.cashEarningDao().getAllSync(userId).map { it.id }.toSet()
             if (fallbackWalletId != null && validCashEarningIds.isNotEmpty()) {
                 for (doc in remoteCashPayments) {
@@ -958,15 +1061,18 @@ class CloudSyncEngine(
                         rVer, rUpd
                     )
                     if (decision == MergeDecision.APPLY_REMOTE) {
-                        val earningId = doc.getLong("cashEarningId") ?: continue
-                        if (earningId !in validCashEarningIds) continue
-                        val rawWalletId = doc.getLong("walletId") ?: fallbackWalletId
-                        val safeWalletId = if (rawWalletId in validWalletIds) rawWalletId else fallbackWalletId
+                        val rawEarningId = doc.getLong("cashEarningId") ?: continue
+                        val earningId = cashEarningIdMap[rawEarningId]?.takeIf { it in validCashEarningIds }
+                            ?: rawEarningId.takeIf { it in validCashEarningIds }
+                            ?: continue
+                        val safeWalletId = mapWallet(doc.getLong("walletId")) ?: fallbackWalletId
+                        val rawTxId = doc.getLong("transactionId") ?: 0L
+                        val mappedTxId = txIdMap[rawTxId] ?: rawTxId
                         val entity = CashEarningPaymentEntity(
                             id = existing?.id ?: 0L,
                             cashEarningId = earningId,
                             walletId = safeWalletId,
-                            transactionId = doc.getLong("transactionId") ?: 0L,
+                            transactionId = mappedTxId,
                             amountPaise = doc.getLong("amountPaise") ?: 1L,
                             paymentDateMillis = doc.getLong("paymentDateMillis") ?: rUpd,
                             paymentMethod = doc.getString("paymentMethod") ?: "Cash",
@@ -985,7 +1091,317 @@ class CloudSyncEngine(
                 }
             }
 
-            // Merge Budgets
+            // 9. Merge Income Folder Earnings
+            val fallbackFolderId = validFolderIds.firstOrNull()
+            if (fallbackFolderId != null) {
+                for (doc in remoteEarnings) {
+                    val syncId = doc.id
+                    val remoteLocalId = doc.getLong("localId")
+                    val rVer = (doc.getLong("version") ?: 1L).toInt()
+                    val rUpd = doc.getLong("clientUpdatedAtMillis") ?: 0L
+                    val existing = db.earningDao().getBySyncId(userId, syncId)
+                    val decision = SyncConflictResolver.resolve(
+                        existing?.let { SyncMetadataSnapshot(it.syncId, it.version, it.updatedAt, it.syncStatus, it.isDeleted) },
+                        rVer, rUpd
+                    )
+                    val localId = if (decision == MergeDecision.APPLY_REMOTE) {
+                        val safeFolder = mapFolder(doc.getLong("folderId")) ?: fallbackFolderId
+                        val entity = EarningEntity(
+                            id = existing?.id ?: 0L,
+                            folderId = safeFolder,
+                            customerName = doc.getString("customerName") ?: "",
+                            serviceDescription = doc.getString("serviceDescription") ?: "Earning",
+                            totalAmountPaise = doc.getLong("totalAmountPaise") ?: 1L,
+                            dateMillis = doc.getLong("dateMillis") ?: rUpd,
+                            expectedPaymentDateMillis = doc.getLong("expectedPaymentDateMillis"),
+                            status = doc.getString("status") ?: "PENDING",
+                            paymentMethod = doc.getString("paymentMethod") ?: "Cash",
+                            notes = doc.getString("notes") ?: "",
+                            createdAt = existing?.createdAt ?: rUpd,
+                            updatedAt = rUpd,
+                            syncId = syncId,
+                            userId = userId,
+                            syncStatus = SyncStatus.SYNCED,
+                            version = rVer,
+                            isDeleted = doc.getBoolean("deleted") ?: false
+                        )
+                        applied++
+                        if (existing != null) {
+                            db.earningDao().update(entity)
+                            existing.id
+                        } else {
+                            db.earningDao().insert(entity)
+                        }
+                    } else {
+                        existing?.id
+                    }
+                    if (remoteLocalId != null && localId != null) earningIdMap[remoteLocalId] = localId
+                }
+            }
+
+            // 10. Merge Income Folder Earning Payments
+            val validEarningIds = db.earningDao().getAllSync(userId).map { it.id }.toSet()
+            if (fallbackWalletId != null && validEarningIds.isNotEmpty()) {
+                for (doc in remoteEarningPayments) {
+                    val syncId = doc.id
+                    val rVer = (doc.getLong("version") ?: 1L).toInt()
+                    val rUpd = doc.getLong("clientUpdatedAtMillis") ?: 0L
+                    val existing = db.earningPaymentDao().getBySyncId(userId, syncId)
+                    val decision = SyncConflictResolver.resolve(
+                        existing?.let { SyncMetadataSnapshot(it.syncId, it.version, it.updatedAt, it.syncStatus, it.isDeleted) },
+                        rVer, rUpd
+                    )
+                    if (decision == MergeDecision.APPLY_REMOTE) {
+                        val rawEarningId = doc.getLong("earningId") ?: continue
+                        val earningId = earningIdMap[rawEarningId]?.takeIf { it in validEarningIds }
+                            ?: rawEarningId.takeIf { it in validEarningIds }
+                            ?: continue
+                        val safeWalletId = mapWallet(doc.getLong("walletId")) ?: fallbackWalletId
+                        val rawTxId = doc.getLong("transactionId") ?: 0L
+                        val mappedTxId = txIdMap[rawTxId] ?: rawTxId
+                        val entity = EarningPaymentEntity(
+                            id = existing?.id ?: 0L,
+                            earningId = earningId,
+                            walletId = safeWalletId,
+                            transactionId = mappedTxId,
+                            amountPaise = doc.getLong("amountPaise") ?: 1L,
+                            dateMillis = doc.getLong("dateMillis") ?: rUpd,
+                            paymentMethod = doc.getString("paymentMethod") ?: "Cash",
+                            notes = doc.getString("notes") ?: "",
+                            createdAt = existing?.createdAt ?: rUpd,
+                            updatedAt = rUpd,
+                            syncId = syncId,
+                            userId = userId,
+                            syncStatus = SyncStatus.SYNCED,
+                            version = rVer,
+                            isDeleted = doc.getBoolean("deleted") ?: false
+                        )
+                        if (existing != null) db.earningPaymentDao().update(entity) else db.earningPaymentDao().insert(entity)
+                        applied++
+                    }
+                }
+            }
+
+            // 11. Merge Lendings
+            if (fallbackWalletId != null) {
+                for (doc in remoteLendings) {
+                    val syncId = doc.id
+                    val remoteLocalId = doc.getLong("localId")
+                    val rVer = (doc.getLong("version") ?: 1L).toInt()
+                    val rUpd = doc.getLong("clientUpdatedAtMillis") ?: 0L
+                    val existing = db.lendingDao().getBySyncId(userId, syncId)
+                    val decision = SyncConflictResolver.resolve(
+                        existing?.let { SyncMetadataSnapshot(it.syncId, it.version, it.updatedAt, it.syncStatus, it.isDeleted) },
+                        rVer, rUpd
+                    )
+                    val localId = if (decision == MergeDecision.APPLY_REMOTE) {
+                        val safeWalletId = mapWallet(doc.getLong("walletId")) ?: fallbackWalletId
+                        val rawTxId = doc.getLong("transactionId") ?: 0L
+                        val mappedTxId = txIdMap[rawTxId] ?: rawTxId
+                        val entity = LendingEntity(
+                            id = existing?.id ?: 0L,
+                            personName = doc.getString("personName") ?: "Person",
+                            amountPaise = doc.getLong("amountPaise") ?: 1L,
+                            walletId = safeWalletId,
+                            transactionId = mappedTxId,
+                            lendingDateMillis = doc.getLong("lendingDateMillis") ?: rUpd,
+                            expectedReturnDateMillis = doc.getLong("expectedReturnDateMillis"),
+                            description = doc.getString("description") ?: "",
+                            notes = doc.getString("notes") ?: "",
+                            createdAt = existing?.createdAt ?: rUpd,
+                            updatedAt = rUpd,
+                            syncId = syncId,
+                            userId = userId,
+                            syncStatus = SyncStatus.SYNCED,
+                            version = rVer,
+                            isDeleted = doc.getBoolean("deleted") ?: false
+                        )
+                        applied++
+                        if (existing != null) {
+                            db.lendingDao().update(entity)
+                            existing.id
+                        } else {
+                            db.lendingDao().insert(entity)
+                        }
+                    } else {
+                        existing?.id
+                    }
+                    if (remoteLocalId != null && localId != null) lendingIdMap[remoteLocalId] = localId
+                }
+            }
+
+            // 12. Merge Lending Repayments
+            val validLendingIds = db.lendingDao().getAllSync(userId).map { it.id }.toSet()
+            if (fallbackWalletId != null && validLendingIds.isNotEmpty()) {
+                for (doc in remoteLendingRepayments) {
+                    val syncId = doc.id
+                    val rVer = (doc.getLong("version") ?: 1L).toInt()
+                    val rUpd = doc.getLong("clientUpdatedAtMillis") ?: 0L
+                    val existing = db.lendingRepaymentDao().getBySyncId(userId, syncId)
+                    val decision = SyncConflictResolver.resolve(
+                        existing?.let { SyncMetadataSnapshot(it.syncId, it.version, it.updatedAt, it.syncStatus, it.isDeleted) },
+                        rVer, rUpd
+                    )
+                    if (decision == MergeDecision.APPLY_REMOTE) {
+                        val rawLendingId = doc.getLong("lendingId") ?: continue
+                        val lendingId = lendingIdMap[rawLendingId]?.takeIf { it in validLendingIds }
+                            ?: rawLendingId.takeIf { it in validLendingIds }
+                            ?: continue
+                        val safeWalletId = mapWallet(doc.getLong("walletId")) ?: fallbackWalletId
+                        val rawTxId = doc.getLong("transactionId") ?: 0L
+                        val mappedTxId = txIdMap[rawTxId] ?: rawTxId
+                        val entity = LendingRepaymentEntity(
+                            id = existing?.id ?: 0L,
+                            lendingId = lendingId,
+                            walletId = safeWalletId,
+                            transactionId = mappedTxId,
+                            amountPaise = doc.getLong("amountPaise") ?: 1L,
+                            dateMillis = doc.getLong("dateMillis") ?: rUpd,
+                            notes = doc.getString("notes") ?: "",
+                            createdAt = existing?.createdAt ?: rUpd,
+                            updatedAt = rUpd,
+                            syncId = syncId,
+                            userId = userId,
+                            syncStatus = SyncStatus.SYNCED,
+                            version = rVer,
+                            isDeleted = doc.getBoolean("deleted") ?: false
+                        )
+                        if (existing != null) db.lendingRepaymentDao().update(entity) else db.lendingRepaymentDao().insert(entity)
+                        applied++
+                    }
+                }
+            }
+
+            // 13. Merge Borrowings
+            if (fallbackWalletId != null) {
+                for (doc in remoteBorrowings) {
+                    val syncId = doc.id
+                    val remoteLocalId = doc.getLong("localId")
+                    val rVer = (doc.getLong("version") ?: 1L).toInt()
+                    val rUpd = doc.getLong("clientUpdatedAtMillis") ?: 0L
+                    val existing = db.borrowingDao().getBySyncId(userId, syncId)
+                    val decision = SyncConflictResolver.resolve(
+                        existing?.let { SyncMetadataSnapshot(it.syncId, it.version, it.updatedAt, it.syncStatus, it.isDeleted) },
+                        rVer, rUpd
+                    )
+                    val localId = if (decision == MergeDecision.APPLY_REMOTE) {
+                        val safeWalletId = mapWallet(doc.getLong("walletId")) ?: fallbackWalletId
+                        val rawTxId = doc.getLong("transactionId") ?: 0L
+                        val mappedTxId = txIdMap[rawTxId] ?: rawTxId
+                        val entity = BorrowingEntity(
+                            id = existing?.id ?: 0L,
+                            lenderName = doc.getString("lenderName") ?: "Lender",
+                            amountPaise = doc.getLong("amountPaise") ?: 1L,
+                            walletId = safeWalletId,
+                            transactionId = mappedTxId,
+                            borrowingDateMillis = doc.getLong("borrowingDateMillis") ?: rUpd,
+                            expectedRepaymentDateMillis = doc.getLong("expectedRepaymentDateMillis"),
+                            description = doc.getString("description") ?: "",
+                            notes = doc.getString("notes") ?: "",
+                            createdAt = existing?.createdAt ?: rUpd,
+                            updatedAt = rUpd,
+                            syncId = syncId,
+                            userId = userId,
+                            syncStatus = SyncStatus.SYNCED,
+                            version = rVer,
+                            isDeleted = doc.getBoolean("deleted") ?: false
+                        )
+                        applied++
+                        if (existing != null) {
+                            db.borrowingDao().update(entity)
+                            existing.id
+                        } else {
+                            db.borrowingDao().insert(entity)
+                        }
+                    } else {
+                        existing?.id
+                    }
+                    if (remoteLocalId != null && localId != null) borrowingIdMap[remoteLocalId] = localId
+                }
+            }
+
+            // 14. Merge Borrowing Repayments
+            val validBorrowingIds = db.borrowingDao().getAllSync(userId).map { it.id }.toSet()
+            if (fallbackWalletId != null && validBorrowingIds.isNotEmpty()) {
+                for (doc in remoteBorrowingRepayments) {
+                    val syncId = doc.id
+                    val rVer = (doc.getLong("version") ?: 1L).toInt()
+                    val rUpd = doc.getLong("clientUpdatedAtMillis") ?: 0L
+                    val existing = db.borrowingRepaymentDao().getBySyncId(userId, syncId)
+                    val decision = SyncConflictResolver.resolve(
+                        existing?.let { SyncMetadataSnapshot(it.syncId, it.version, it.updatedAt, it.syncStatus, it.isDeleted) },
+                        rVer, rUpd
+                    )
+                    if (decision == MergeDecision.APPLY_REMOTE) {
+                        val rawBorrowingId = doc.getLong("borrowingId") ?: continue
+                        val borrowingId = borrowingIdMap[rawBorrowingId]?.takeIf { it in validBorrowingIds }
+                            ?: rawBorrowingId.takeIf { it in validBorrowingIds }
+                            ?: continue
+                        val safeWalletId = mapWallet(doc.getLong("walletId")) ?: fallbackWalletId
+                        val rawTxId = doc.getLong("transactionId") ?: 0L
+                        val mappedTxId = txIdMap[rawTxId] ?: rawTxId
+                        val entity = BorrowingRepaymentEntity(
+                            id = existing?.id ?: 0L,
+                            borrowingId = borrowingId,
+                            walletId = safeWalletId,
+                            transactionId = mappedTxId,
+                            amountPaise = doc.getLong("amountPaise") ?: 1L,
+                            dateMillis = doc.getLong("dateMillis") ?: rUpd,
+                            notes = doc.getString("notes") ?: "",
+                            createdAt = existing?.createdAt ?: rUpd,
+                            updatedAt = rUpd,
+                            syncId = syncId,
+                            userId = userId,
+                            syncStatus = SyncStatus.SYNCED,
+                            version = rVer,
+                            isDeleted = doc.getBoolean("deleted") ?: false
+                        )
+                        if (existing != null) db.borrowingRepaymentDao().update(entity) else db.borrowingRepaymentDao().insert(entity)
+                        applied++
+                    }
+                }
+            }
+
+            // 15. Merge Savings Transactions
+            if (fallbackWalletId != null && validGoalIds.isNotEmpty()) {
+                for (doc in remoteSavingsTransactions) {
+                    val syncId = doc.id
+                    val rVer = (doc.getLong("version") ?: 1L).toInt()
+                    val rUpd = doc.getLong("clientUpdatedAtMillis") ?: 0L
+                    val existing = db.savingsTransactionDao().getBySyncId(userId, syncId)
+                    val decision = SyncConflictResolver.resolve(
+                        existing?.let { SyncMetadataSnapshot(it.syncId, it.version, it.updatedAt, it.syncStatus, it.isDeleted) },
+                        rVer, rUpd
+                    )
+                    if (decision == MergeDecision.APPLY_REMOTE) {
+                        val goalId = mapGoal(doc.getLong("goalId")) ?: continue
+                        val safeWalletId = mapWallet(doc.getLong("walletId")) ?: fallbackWalletId
+                        val rawTxId = doc.getLong("transactionId") ?: 0L
+                        val mappedTxId = txIdMap[rawTxId] ?: rawTxId
+                        val entity = SavingsTransactionEntity(
+                            id = existing?.id ?: 0L,
+                            goalId = goalId,
+                            walletId = safeWalletId,
+                            transactionId = mappedTxId,
+                            type = doc.getString("type") ?: "CONTRIBUTION",
+                            amountPaise = doc.getLong("amountPaise") ?: 1L,
+                            dateMillis = doc.getLong("dateMillis") ?: rUpd,
+                            description = doc.getString("description") ?: "",
+                            createdAt = existing?.createdAt ?: rUpd,
+                            updatedAt = rUpd,
+                            syncId = syncId,
+                            userId = userId,
+                            syncStatus = SyncStatus.SYNCED,
+                            version = rVer,
+                            isDeleted = doc.getBoolean("deleted") ?: false
+                        )
+                        if (existing != null) db.savingsTransactionDao().update(entity) else db.savingsTransactionDao().insert(entity)
+                        applied++
+                    }
+                }
+            }
+
+            // 16. Merge Budgets
             for (doc in remoteBudgets) {
                 val syncId = doc.id
                 val rVer = (doc.getLong("version") ?: 1L).toInt()
@@ -999,7 +1415,7 @@ class CloudSyncEngine(
                     val entity = BudgetEntity(
                         id = existing?.id ?: 0L,
                         name = doc.getString("name") ?: "Budget",
-                        categoryId = doc.getLong("categoryId"),
+                        categoryId = mapCategory(doc.getLong("categoryId")),
                         amountPaise = doc.getLong("amountPaise") ?: 1L,
                         periodType = doc.getString("periodType") ?: "MONTHLY",
                         startDateMillis = doc.getLong("startDateMillis") ?: rUpd,

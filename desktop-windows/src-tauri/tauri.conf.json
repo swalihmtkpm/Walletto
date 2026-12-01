@@ -1,17 +1,18 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Walletto",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "identifier": "com.walletto.mt.desktop",
   "build": {
     "frontendDist": "../dist"
   },
   "app": {
+    "withGlobalTauri": true,
     "windows": [
       {
         "title": "Wallettoᵐᵗ — YOUR MONEY. YOUR CONTROL.",
-        "width": 1280,
-        "height": 820,
+        "width": 1340,
+        "height": 840,
         "minWidth": 960,
         "minHeight": 640,
         "resizable": true
@@ -33,7 +34,7 @@
     "publisher": "Walletto",
     "copyright": "Walletto",
     "category": "Finance",
-    "shortDescription": "Offline-first personal finance with Cash Sources and Cloud Sync",
+    "shortDescription": "Offline-first personal finance with Cash Sources, Google Sign-In & Cloud Sync",
     "windows": {
       "nsis": {
         "installMode": "currentUser",

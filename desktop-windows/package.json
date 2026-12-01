@@ -1,13 +1,14 @@
 {
   "name": "walletto-mt-desktop",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
-  "description": "Wallettoᵐᵗ Windows Desktop Companion (Tauri v2 + SQLite + Offline-First Sync)",
+  "description": "Wallettoᵐᵗ Windows Desktop Companion (Tauri v2 + SQLite + Google Sign-In + Bidirectional Firestore Sync)",
   "scripts": {
-    "prepare-dist": "node -e \"const fs=require('fs');fs.rmSync('dist',{recursive:true,force:true});fs.mkdirSync('dist/src',{recursive:true});fs.copyFileSync('index.html','dist/index.html');fs.copyFileSync('src/main.js','dist/src/main.js');fs.copyFileSync('src/styles.css','dist/src/styles.css');\"",
+    "prepare-dist": "node scripts/prepare-dist.mjs",
+    "check": "node --check scripts/prepare-dist.mjs && node --check src/i18n.js && node --check src/charts.js && node --check src/sync.js && node --check src/views.js && node --check src/main.js",
     "icons": "tauri icon ../app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
     "dev": "npm run prepare-dist && tauri dev",
-    "build": "npm run prepare-dist && npm run icons && tauri build"
+    "build": "npm run check && npm run prepare-dist && npm run icons && tauri build"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.2.0"

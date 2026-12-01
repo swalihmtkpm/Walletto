@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" dir="ltr" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -8,55 +8,94 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- Permanent Left 12-Item Desktop Navigation Sidebar -->
+    <!-- Permanent Left Desktop Navigation Sidebar -->
     <aside class="sidebar" aria-label="Primary Navigation">
       <div class="brand-header">
         <div class="brand-mark">W</div>
-        <div>
+        <div class="brand-copy">
           <div class="brand-title">Walletto<sup>mt</sup></div>
-          <div class="brand-sub">YOUR MONEY. YOUR CONTROL.</div>
+          <div class="brand-sub" data-i18n="tagline">YOUR MONEY. YOUR CONTROL.</div>
         </div>
       </div>
 
-      <nav class="nav-list">
-        <button class="nav-item active" data-view="dashboard" title="Ctrl+1">Dashboard</button>
-        <button class="nav-item" data-view="transactions" title="Ctrl+2">Transactions</button>
-        <button class="nav-item" data-view="cash_sources" title="Ctrl+3">Cash Sources</button>
-        <button class="nav-item" data-view="income" title="Ctrl+4">Income</button>
-        <button class="nav-item" data-view="expenses" title="Ctrl+5">Expenses</button>
-        <button class="nav-item" data-view="savings" title="Ctrl+6">Savings</button>
-        <button class="nav-item" data-view="debts" title="Ctrl+7">Debts</button>
-        <button class="nav-item" data-view="budgets" title="Ctrl+8">Budgets</button>
-        <button class="nav-item" data-view="analytics" title="Ctrl+9">Analytics</button>
-        <button class="nav-item" data-view="calendar">Calendar</button>
-        <button class="nav-item" data-view="profile">Profile</button>
-        <button class="nav-item" data-view="settings">Settings</button>
+      <button id="btnQuickAdd" class="btn-primary quick-add-sidebar" title="Ctrl+N">
+        <span>+</span> <span data-i18n="quickAdd">Quick Add</span>
+      </button>
+
+      <nav class="nav-list" id="sidebarNav">
+        <button class="nav-item active" data-view="dashboard" title="Ctrl+1"><span class="nav-ico">📊</span><span data-i18n="navDashboard">Dashboard</span></button>
+        <button class="nav-item" data-view="transactions" title="Ctrl+2"><span class="nav-ico">🧾</span><span data-i18n="navTransactions">Transactions</span></button>
+        <button class="nav-item" data-view="cash_sources" title="Ctrl+3"><span class="nav-ico">💼</span><span data-i18n="navCashSources">Cash Sources</span></button>
+        <button class="nav-item" data-view="wallets" title="Ctrl+W"><span class="nav-ico">👛</span><span data-i18n="navWallets">Wallets</span></button>
+        <button class="nav-item" data-view="income" title="Ctrl+4"><span class="nav-ico">📁</span><span data-i18n="navIncome">Income Folders</span></button>
+        <button class="nav-item" data-view="expenses" title="Ctrl+5"><span class="nav-ico">💸</span><span data-i18n="navExpenses">Expenses</span></button>
+        <button class="nav-item" data-view="savings" title="Ctrl+6"><span class="nav-ico">🏦</span><span data-i18n="navSavings">Savings</span></button>
+        <button class="nav-item" data-view="debts" title="Ctrl+7"><span class="nav-ico">🤝</span><span data-i18n="navDebts">Debts</span></button>
+        <button class="nav-item" data-view="budgets" title="Ctrl+8"><span class="nav-ico">🎯</span><span data-i18n="navBudgets">Budgets</span></button>
+        <button class="nav-item" data-view="analytics" title="Ctrl+9"><span class="nav-ico">📈</span><span data-i18n="navAnalytics">Analytics</span></button>
+        <button class="nav-item" data-view="calendar" title="Ctrl+0"><span class="nav-ico">📅</span><span data-i18n="navCalendar">Calendar</span></button>
+        <button class="nav-item" data-view="profile"><span class="nav-ico">👤</span><span data-i18n="navProfile">Profile</span></button>
+        <button class="nav-item" data-view="settings"><span class="nav-ico">⚙️</span><span data-i18n="navSettings">Settings</span></button>
       </nav>
 
       <div class="sidebar-footer">
+        <div id="accountMiniCard" class="account-mini" role="button" tabindex="0">
+          <div class="avatar-mini" id="sidebarAvatar">G</div>
+          <div class="account-mini-text">
+            <div id="sidebarAccountName" class="account-mini-name">Guest Account</div>
+            <div id="sidebarAccountSub" class="account-mini-sub">Local Device Only</div>
+          </div>
+        </div>
         <div id="syncBadge" class="sync-pill online">SQLite Local-First</div>
-        <button id="btnManualSync" class="btn-outline small">Sync Now</button>
+        <div class="sync-footer-row">
+          <button id="btnManualSync" class="btn-outline small full-width" data-i18n="syncNow">Sync Now</button>
+        </div>
       </div>
     </aside>
 
     <!-- Main Resizable Desktop Workspace -->
     <main class="workspace">
       <header class="topbar">
-        <div>
+        <div class="topbar-title-group">
           <h1 id="viewTitle">Dashboard</h1>
           <p id="viewSubtitle" class="muted">Offline-first personal finance synchronized with your Android Wallettoᵐᵗ account</p>
         </div>
         <div class="topbar-actions">
-          <input id="globalSearch" type="search" placeholder="Search transactions, students, sources... (Ctrl+K)" />
-          <button id="btnExportCsv" class="btn-outline">Export Excel (CSV)</button>
-          <button id="btnExportPdf" class="btn-outline">Print / PDF</button>
-          <button id="btnNewCashSource" class="btn-primary">+ Cash Source</button>
+          <input id="globalSearch" type="search" placeholder="Search transactions, people, sources... (Ctrl+K)" />
+          <button id="btnTogglePrivacy" class="btn-icon" title="Hide / Show Balances">👁️</button>
+          <button id="btnExportCsv" class="btn-outline" data-i18n="exportExcel">Excel (CSV)</button>
+          <button id="btnExportPdf" class="btn-outline" data-i18n="exportPdf">Print / PDF</button>
         </div>
       </header>
 
       <section id="viewContainer" class="content-area"></section>
     </main>
   </div>
+
+  <!-- Modal Host -->
+  <div id="modalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div id="modalCard" class="modal-card"></div>
+  </div>
+
+  <!-- PIN Lock Overlay -->
+  <div id="pinLockOverlay" class="pin-overlay hidden">
+    <div class="pin-card">
+      <div class="brand-mark large">W</div>
+      <h2 data-i18n="unlockWalletto">Unlock Wallettoᵐᵗ</h2>
+      <p class="muted" data-i18n="enterPinPrompt">Enter your 4-digit PIN to continue</p>
+      <input id="pinUnlockInput" type="password" maxlength="6" inputmode="numeric" class="pin-input" placeholder="••••" />
+      <div id="pinUnlockError" class="error-text hidden"></div>
+      <button id="btnUnlockPin" class="btn-primary full-width" data-i18n="confirm">Unlock</button>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastHost" class="toast-host"></div>
+
+  <script src="src/i18n.js"></script>
+  <script src="src/charts.js"></script>
+  <script src="src/sync.js"></script>
+  <script src="src/views.js"></script>
   <script src="src/main.js"></script>
 </body>
 </html>

@@ -8,6 +8,8 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -49,8 +51,19 @@ object AuthManager {
     private const val TAG = "Auth"
 
     /**
-     * Resolves default_web_client_id at runtime so builds succeed even when google-services.json
-     * is excluded in CI, while automatically using the generated resource whenever present.
+     * Ensures FirebaseApp is initialized from generated google-services.json resources,
+     * even on OEM ROMs where ContentProvider init may be deferred.
+     */
+    fun ensureFirebaseInitialized(context: Context): Boolean {
+        val appCtx = context.applicationContext
+        if (FirebaseApp.getApps(appCtx).isNotEmpty()) return true
+        return runCatching {
+            FirebaseApp.initializeApp(appCtx) != null || FirebaseApp.getApps(appCtx).isNotEmpty()
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Resolves default_web_client_id generated from app/google-services.json.
      */
     private fun resolveDefaultWebClientId(context: Context): String? {
         val resId = context.resources.getIdentifier(
@@ -88,7 +101,7 @@ object AuthManager {
      * Silent startup check using a single GetGoogleIdOption per GetCredentialRequest.
      */
     suspend fun attemptSilentSignIn(context: Context): SignedInGoogleUser? {
-        if (FirebaseApp.getApps(context).isEmpty()) return null
+        if (!ensureFirebaseInitialized(context)) return null
         val existing = currentFirebaseUser()
         if (existing != null) return existing.toSignedInGoogleUser()
 
@@ -127,11 +140,15 @@ object AuthManager {
      * Catches GetCredentialCancellationException separately for diagnostic observability.
      */
     suspend fun signInInteractive(activity: Activity): GoogleSignInOutcome {
-        if (FirebaseApp.getApps(activity).isEmpty()) {
-            return GoogleSignInOutcome.Error("Firebase is not configured in this build. You can continue offline in Guest mode.")
+        if (!ensureFirebaseInitialized(activity)) {
+            return GoogleSignInOutcome.Error(
+                "This APK was built without app/google-services.json. Add GOOGLE_SERVICES_JSON_BASE64 in GitHub Secrets (or commit app/google-services.json) and rebuild, or install the APK exported directly from AI Studio."
+            )
         }
         val clientId = resolveDefaultWebClientId(activity)
-            ?: return GoogleSignInOutcome.Error("Google Sign-In configuration missing: default_web_client_id not found.")
+            ?: return GoogleSignInOutcome.Error(
+                "Google Sign-In OAuth client ID (default_web_client_id) is missing in this APK. Rebuild with app/google-services.json included."
+            )
 
         val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
         val request = GetCredentialRequest.Builder()
@@ -158,6 +175,12 @@ object AuthManager {
         } catch (e: GetCredentialCancellationException) {
             Log.w(TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             GoogleSignInOutcome.Cancelled
+        } catch (e: NoCredentialException) {
+            Log.w(TAG, "No Google credential available on device: ${e.message}", e)
+            GoogleSignInOutcome.Error("No Google account found on this device. Add a Google account in Android Settings and try again.")
+        } catch (e: GetCredentialException) {
+            Log.e(TAG, "Credential Manager error during Google Sign-In", e)
+            GoogleSignInOutcome.Error(e.errorMessage?.toString() ?: e.localizedMessage ?: "Google Sign-In failed. Ensure Google Play Services is updated.")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
