@@ -39,7 +39,9 @@ class WallettoApplication : Application() {
             }
         }
         container = AppContainer(this)
-        FinanceReminderWorker.ensureChannel(this)
-        FinanceReminderWorker.schedule(this)
+        runCatching {
+            FinanceReminderWorker.ensureChannel(this)
+            FinanceReminderWorker.schedule(this)
+        }
     }
 }

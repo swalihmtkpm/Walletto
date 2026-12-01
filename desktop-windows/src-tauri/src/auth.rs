@@ -235,7 +235,7 @@ pub fn run_google_sign_in_loopback(
     project_id: String,
 ) -> Result<GoogleAuthResult, String> {
     if api_key.trim().is_empty() || project_id.trim().is_empty() {
-        return Err("Firebase configuration is missing. Open Profile -> Cloud Setup to load app/google-services.json.".to_string());
+        return Err("Google Sign-In is not linked in this build yet. Add the GOOGLE_SERVICES_JSON secret in GitHub Settings -> Secrets -> Actions and rebuild.".to_string());
     }
 
     let listener_v4 = TcpListener::bind("127.0.0.1:0")

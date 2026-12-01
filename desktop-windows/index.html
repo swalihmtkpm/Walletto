@@ -48,6 +48,7 @@
         </div>
         <div id="syncBadge" class="sync-pill online">SQLite Local-First</div>
         <div class="sync-footer-row">
+          <button id="btnSidebarGoogleSignIn" class="btn-primary small full-width hidden" data-i18n="signInGoogle">Sign in with Google</button>
           <button id="btnManualSync" class="btn-outline small full-width" data-i18n="syncNow">Sync Now</button>
         </div>
       </div>
@@ -75,6 +76,21 @@
   <!-- Modal Host -->
   <div id="modalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div id="modalCard" class="modal-card"></div>
+  </div>
+
+  <!-- Welcome / Direct Google Sign-In Overlay (First Launch) -->
+  <div id="welcomeOverlay" class="pin-overlay hidden">
+    <div class="pin-card" style="max-width:440px">
+      <div class="brand-mark large">W</div>
+      <h2 style="margin:0 0 4px">Walletto<sup>mt</sup> Desktop</h2>
+      <p class="brand-sub" style="margin:0 0 18px" data-i18n="tagline">YOUR MONEY. YOUR CONTROL.</p>
+      <p class="muted" style="margin:0 0 18px;font-size:13px">Sign in directly with your Google account to sync all Wallets, Cash Sources, Transactions, Savings, Debts, and Budgets with your Android phone — or continue offline as Guest.</p>
+      <div id="welcomeAuthError" class="error-text hidden"></div>
+      <div class="col-gap">
+        <button id="btnWelcomeGoogle" class="btn-primary full-width" style="min-height:44px;font-size:14.5px">🔐 Sign in with Google</button>
+        <button id="btnWelcomeGuest" class="btn-outline full-width" style="min-height:42px">Continue as Guest (Local Only)</button>
+      </div>
+    </div>
   </div>
 
   <!-- PIN Lock Overlay -->

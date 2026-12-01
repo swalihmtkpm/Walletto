@@ -282,6 +282,12 @@ html, body {
   color: var(--red);
 }
 
+.sync-footer-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 /* Workspace & Topbar */
 .workspace {
   display: flex;

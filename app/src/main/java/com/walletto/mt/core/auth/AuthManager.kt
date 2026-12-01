@@ -142,12 +142,12 @@ object AuthManager {
     suspend fun signInInteractive(activity: Activity): GoogleSignInOutcome {
         if (!ensureFirebaseInitialized(activity)) {
             return GoogleSignInOutcome.Error(
-                "This APK was built without app/google-services.json. Add GOOGLE_SERVICES_JSON_BASE64 in GitHub Secrets (or commit app/google-services.json) and rebuild, or install the APK exported directly from AI Studio."
+                "Google Sign-In is not linked in this GitHub build yet. Add the GOOGLE_SERVICES_JSON secret in GitHub Settings -> Secrets -> Actions and rebuild, or install the APK exported directly from AI Studio."
             )
         }
         val clientId = resolveDefaultWebClientId(activity)
             ?: return GoogleSignInOutcome.Error(
-                "Google Sign-In OAuth client ID (default_web_client_id) is missing in this APK. Rebuild with app/google-services.json included."
+                "Google Sign-In OAuth client ID is missing in this build. Rebuild with the GOOGLE_SERVICES_JSON secret enabled."
             )
 
         val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()

@@ -183,10 +183,36 @@
     const privacyBtn = document.getElementById("btnTogglePrivacy");
     if (privacyBtn) privacyBtn.textContent = st.hideBalances ? "🔒" : "👁️";
 
+    // Direct 1-click Google Sign-In button in sidebar footer (Guest mode only)
+    const sidebarGoogleBtn = document.getElementById("btnSidebarGoogleSignIn");
+    if (sidebarGoogleBtn) {
+      sidebarGoogleBtn.classList.toggle("hidden", Boolean(s.isGoogleSignedIn));
+      sidebarGoogleBtn.disabled = Boolean(state.ui.authBusy);
+      sidebarGoogleBtn.textContent = state.ui.authBusy ? "Signing in..." : I18N.t("signInGoogle");
+    }
+
+    const welcomeGoogleBtn = document.getElementById("btnWelcomeGoogle");
+    if (welcomeGoogleBtn) {
+      welcomeGoogleBtn.disabled = Boolean(state.ui.authBusy);
+      welcomeGoogleBtn.textContent = state.ui.authBusy ? "Opening Google Sign-In..." : "🔐 Sign in with Google";
+    }
+
+    // First-launch Welcome overlay (never blocks returning Guest or signed-in users offline)
+    const welcomeOverlay = document.getElementById("welcomeOverlay");
+    const welcomeDone = localStorage.getItem("walletto_desktop_welcome_done") === "1";
+    const needsPin = Boolean(st.pinCode && !state.ui.unlocked);
+    if (welcomeOverlay) {
+      if (!s.isGoogleSignedIn && !welcomeDone && !needsPin) {
+        welcomeOverlay.classList.remove("hidden");
+      } else {
+        welcomeOverlay.classList.add("hidden");
+      }
+    }
+
     // PIN Lock overlay check
     const pinOverlay = document.getElementById("pinLockOverlay");
     if (pinOverlay) {
-      if (st.pinCode && !state.ui.unlocked) {
+      if (needsPin) {
         pinOverlay.classList.remove("hidden");
       } else {
         pinOverlay.classList.add("hidden");
@@ -342,18 +368,35 @@
     }
   }
 
+  function setWelcomeAuthError(message) {
+    const el = document.getElementById("welcomeAuthError");
+    if (!el) return;
+    if (message) {
+      el.textContent = message;
+      el.classList.remove("hidden");
+    } else {
+      el.textContent = "";
+      el.classList.add("hidden");
+    }
+  }
+
   async function startGoogleSignIn() {
+    setWelcomeAuthError("");
     if (!isTauri()) {
-      toast("Run the installed Walletto Windows .exe to sign in with Google.", true);
+      const msg = "Run the installed Walletto Windows .exe to sign in with Google.";
+      setWelcomeAuthError(msg);
+      toast(msg, true);
       return;
     }
     const cfg = state.ui.firebaseConfig;
     if (!cfg || !cfg.apiKey || !cfg.projectId) {
-      toast("Firebase configuration not found. Import app/google-services.json first.", true);
-      openCloudConfigModal();
+      const msg = "Google Sign-In is not linked in this build yet. Add the GOOGLE_SERVICES_JSON secret in GitHub Settings → Secrets → Actions and rebuild.";
+      setWelcomeAuthError(msg);
+      toast(msg, true);
       return;
     }
     state.ui.authBusy = true;
+    applyGlobalThemeAndLocale();
     render();
     try {
       toast("Browser opened for Google Sign-In. Complete sign-in there...");
@@ -363,13 +406,18 @@
         projectId: cfg.projectId
       });
       state.ui.authBusy = false;
+      localStorage.setItem("walletto_desktop_welcome_done", "1");
+      setWelcomeAuthError("");
       await refreshWorkspace();
       toast(`Welcome, ${res.displayName || res.email}! Syncing your Android & Desktop data...`);
       await runCloudSync(false);
     } catch (err) {
       state.ui.authBusy = false;
+      applyGlobalThemeAndLocale();
       render();
-      toast(`Google Sign-In failed: ${err}`, true);
+      const msg = `Google Sign-In failed: ${err}`;
+      setWelcomeAuthError(msg);
+      toast(msg, true);
     }
   }
 
@@ -1292,67 +1340,6 @@
     );
   }
 
-  function openCloudConfigModal() {
-    const cfg = state.ui.firebaseConfig || {};
-    openModal(
-      "Configure Firebase Cloud Sync",
-      `
-      <p class="muted" style="margin-top:0">Your desktop installer automatically reads <code>app/google-services.json</code> at build time. You can also import your <code>google-services.json</code> file directly here at runtime:</p>
-      <div class="form-grid">
-        <div class="form-field full">
-          <label>Import app/google-services.json File</label>
-          <input type="file" id="gsImportFile" accept=".json,application/json" />
-        </div>
-        <div class="form-field">
-          <label>Project ID</label>
-          <input type="text" name="projectId" value="${V.esc(cfg.projectId || "")}" />
-        </div>
-        <div class="form-field">
-          <label>Firestore Database ID</label>
-          <input type="text" name="databaseId" value="${V.esc(cfg.databaseId || "(default)")}" />
-        </div>
-        <div class="form-field full">
-          <label>Firebase Web/Client API Key</label>
-          <input type="text" name="apiKey" value="${V.esc(cfg.apiKey || "")}" />
-        </div>
-      </div>
-      <div class="modal-actions">
-        <button type="button" class="btn-outline" data-close-modal>Cancel</button>
-        <button type="submit" class="btn-primary">Save Cloud Config</button>
-      </div>`,
-      async (fd, close) => {
-        const customCfg = {
-          projectId: String(fd.get("projectId") || "").trim(),
-          databaseId: String(fd.get("databaseId") || "(default)").trim(),
-          apiKey: String(fd.get("apiKey") || "").trim(),
-          authDomain: String(fd.get("projectId") || "").trim() ? `${String(fd.get("projectId")).trim()}.firebaseapp.com` : ""
-        };
-        await updateSettings({ customFirebaseConfigJson: JSON.stringify(customCfg) });
-        close();
-        toast("Firebase Cloud config saved! You can now Sign in with Google.");
-      }
-    );
-
-    const fileInput = document.getElementById("gsImportFile");
-    if (fileInput) {
-      fileInput.addEventListener("change", async () => {
-        const file = fileInput.files?.[0];
-        if (!file) return;
-        try {
-          const parsed = SYNC.parseFirebaseConfig(state.ui.firebaseConfig, await file.text());
-          document.querySelector('#activeModalForm input[name="projectId"]').value = parsed.projectId;
-          document.querySelector('#activeModalForm input[name="apiKey"]').value = parsed.apiKey;
-          if (parsed.databaseId) {
-            document.querySelector('#activeModalForm input[name="databaseId"]').value = parsed.databaseId;
-          }
-          toast("Loaded settings from google-services.json! Click Save.");
-        } catch (err) {
-          toast("Invalid google-services.json file.", true);
-        }
-      });
-    }
-  }
-
   // --- EXPORT EXCEL (CSV), PRINT/PDF, JSON BACKUP & RESTORE ---
   function exportExcelCsv() {
     const a = V.computeAnalytics(state.ws);
@@ -1707,9 +1694,6 @@
         case "modal-edit-profile":
           openEditProfileModal();
           break;
-        case "modal-cloud-config":
-          openCloudConfigModal();
-          break;
         case "toggle-theme":
           await updateSettings({ darkTheme: !state.ws.settings.darkTheme });
           break;
@@ -1754,6 +1738,13 @@
       render();
     });
     document.getElementById("btnQuickAdd")?.addEventListener("click", () => openTransactionModal("EXPENSE"));
+    document.getElementById("btnSidebarGoogleSignIn")?.addEventListener("click", () => startGoogleSignIn());
+    document.getElementById("btnWelcomeGoogle")?.addEventListener("click", () => startGoogleSignIn());
+    document.getElementById("btnWelcomeGuest")?.addEventListener("click", () => {
+      localStorage.setItem("walletto_desktop_welcome_done", "1");
+      setWelcomeAuthError("");
+      document.getElementById("welcomeOverlay")?.classList.add("hidden");
+    });
     document.getElementById("btnManualSync")?.addEventListener("click", () => runCloudSync(false));
     document.getElementById("btnTogglePrivacy")?.addEventListener("click", () => updateSettings({ hideBalances: !state.ws.settings.hideBalances }));
     document.getElementById("btnExportCsv")?.addEventListener("click", exportExcelCsv);

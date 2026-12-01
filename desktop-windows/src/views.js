@@ -1431,8 +1431,6 @@ window.WallettoViews = (() => {
     const { ws, ui } = ctx;
     const s = ws.session;
     const signedIn = Boolean(s.isGoogleSignedIn);
-    const fbCfg = ui.firebaseConfig || {};
-    const hasFb = Boolean(fbCfg.projectId && fbCfg.apiKey);
 
     return `
       ${
@@ -1506,25 +1504,29 @@ window.WallettoViews = (() => {
 
         <div class="card">
           <div class="card-header">
-            <h3 class="card-title">Firebase Cloud Connection</h3>
-            <span class="badge ${hasFb ? "ok" : "warn"}">${hasFb ? "CONFIGURED" : "NEEDS CONFIG"}</span>
+            <h3 class="card-title">Multi-Device Sync (Android + Windows)</h3>
+            <span class="badge ${signedIn ? "ok" : "info"}">${signedIn ? "LINKED" : "READY"}</span>
           </div>
           <div class="col-gap">
             <div class="setting-row">
-              <span class="muted">Project ID</span>
-              <strong>${esc(fbCfg.projectId || "Not configured")}</strong>
+              <span class="muted">Account Sync</span>
+              <strong>${signedIn ? esc(s.email) : "Sign in with Google above"}</strong>
             </div>
             <div class="setting-row">
-              <span class="muted">Firestore Database</span>
-              <strong style="font-size:12px">${esc(fbCfg.databaseId || "(default)")}</strong>
+              <span class="muted">Synced Modules</span>
+              <span>All 16 financial collections</span>
             </div>
             <div class="setting-row">
-              <span class="muted">Cross-Device Sync</span>
-              <span>Matches Android APK UID 100%</span>
+              <span class="muted">Offline Safety</span>
+              <span>Local SQLite first — never cleared on sign-out</span>
             </div>
-            <div class="row-gap" style="margin-top:6px">
-              <button class="btn-outline" data-action="modal-cloud-config">Configure / Import google-services.json</button>
-            </div>
+            ${
+              !signedIn
+                ? `<div class="row-gap" style="margin-top:6px">
+                    <button class="btn-primary full-width" data-action="google-sign-in" ${ui.authBusy ? "disabled" : ""}>🔐 ${ui.authBusy ? "Waiting for Browser..." : "Sign in with Google"}</button>
+                  </div>`
+                : ""
+            }
           </div>
         </div>
       </div>

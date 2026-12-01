@@ -506,7 +506,7 @@ window.WallettoSync = (() => {
     const bundled = await loadBundledConfig();
     const config = parseFirebaseConfig(bundled, settings?.customFirebaseConfigJson || "");
     if (!config.projectId || !config.apiKey) {
-      throw new Error("Firebase config missing. Import app/google-services.json in Profile → Cloud Setup.");
+      throw new Error("Google Sign-In is not linked in this build yet. Add the GOOGLE_SERVICES_JSON secret in GitHub Settings → Secrets → Actions and rebuild.");
     }
 
     const uid = session.userId;

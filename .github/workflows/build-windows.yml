@@ -25,18 +25,24 @@ jobs:
         working-directory: .
         shell: pwsh
         env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
-          if (-not (Test-Path "app/google-services.json") -and $env:GOOGLE_SERVICES_JSON_BASE64) {
-            $clean = $env:GOOGLE_SERVICES_JSON_BASE64 -replace '\s', ''
-            [IO.File]::WriteAllBytes("app/google-services.json", [Convert]::FromBase64String($clean))
-            Write-Host "Restored app/google-services.json from secret."
+          if (-not (Test-Path "app/google-services.json")) {
+            if ($env:GOOGLE_SERVICES_JSON) {
+              [IO.File]::WriteAllText("app/google-services.json", $env:GOOGLE_SERVICES_JSON, [Text.UTF8Encoding]::new($false))
+              Write-Host "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
+            } elseif ($env:GOOGLE_SERVICES_JSON_BASE64) {
+              $clean = $env:GOOGLE_SERVICES_JSON_BASE64 -replace '\s', ''
+              [IO.File]::WriteAllBytes("app/google-services.json", [Convert]::FromBase64String($clean))
+              Write-Host "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+            }
           }
           if (Test-Path "app/google-services.json") {
-            Add-Content $env:GITHUB_STEP_SUMMARY "Firebase config: PRESENT (Google Sign-In & Cloud Sync enabled in Windows .exe)"
+            Add-Content $env:GITHUB_STEP_SUMMARY "Firebase config: PRESENT (Direct Google Sign-In & Cloud Sync enabled in Windows .exe)"
           } else {
-            Write-Warning "app/google-services.json is missing. Add GOOGLE_SERVICES_JSON_BASE64 secret to bundle Firebase config into the Windows .exe."
-            Add-Content $env:GITHUB_STEP_SUMMARY "Firebase config: MISSING (You can also import google-services.json inside Desktop Profile -> Cloud Setup)"
+            Write-Warning "app/google-services.json is missing. Add GOOGLE_SERVICES_JSON secret in GitHub Settings -> Secrets -> Actions and re-run."
+            Add-Content $env:GITHUB_STEP_SUMMARY "Firebase config: MISSING (Add GOOGLE_SERVICES_JSON secret in GitHub Settings -> Secrets -> Actions)"
           }
 
       - name: Setup Node.js 22
