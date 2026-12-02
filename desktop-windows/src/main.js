@@ -399,23 +399,94 @@
     applyGlobalThemeAndLocale();
     render();
     try {
-      toast("Browser opened for Google Sign-In. Complete sign-in there...");
-      const res = await invoke("start_google_sign_in", {
-        apiKey: cfg.apiKey,
-        authDomain: cfg.authDomain || `${cfg.projectId}.firebaseapp.com`,
-        projectId: cfg.projectId
+      const authDomain = cfg.authDomain || `${cfg.projectId}.firebaseapp.com`;
+      const continueUri = `https://${authDomain}/__/auth/handler`;
+
+      // 1. Ask Firebase Identity Toolkit for the official Google OAuth URL using Firebase's own
+      //    authorized domain (https://<project>.firebaseapp.com/__/auth/handler) — ZERO localhost!
+      const createResp = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:createAuthUri?key=${encodeURIComponent(cfg.apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            continueUri,
+            providerId: "google.com",
+            oauthScope: "email profile",
+            customParameter: { prompt: "select_account" }
+          })
+        }
+      );
+      const createData = await createResp.json();
+      if (!createResp.ok || !createData?.authUri || !createData?.sessionId) {
+        const errMsg = createData?.error?.message || `Failed to start Google Sign-In (${createResp.status})`;
+        throw new Error(errMsg);
+      }
+
+      // 2. Open native Walletto Google Sign-In window (intercepts https://<project>.firebaseapp.com/__/auth/handler?code=...)
+      toast("Opening Google Sign-In window...");
+      const callbackUrl = await invoke("open_google_auth_window", {
+        authUri: createData.authUri,
+        expectedHost: authDomain
       });
+
+      const parsedCb = new URL(callbackUrl);
+      const oauthErr = parsedCb.searchParams.get("error");
+      if (oauthErr) {
+        throw new Error(oauthErr === "access_denied" ? "Google Sign-In was cancelled." : `Google OAuth error: ${oauthErr}`);
+      }
+
+      // 3. Exchange the official Firebase OAuth callback URL + sessionId for Firebase ID & Refresh tokens
+      const idpResp = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=${encodeURIComponent(cfg.apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            requestUri: callbackUrl,
+            sessionId: createData.sessionId,
+            returnSecureToken: true,
+            returnIdpCredential: true
+          })
+        }
+      );
+      const idpData = await idpResp.json();
+      if (!idpResp.ok || !idpData?.localId || !idpData?.idToken) {
+        const errMsg = idpData?.error?.message || `Firebase sign-in failed (${idpResp.status})`;
+        throw new Error(errMsg);
+      }
+
+      const email = idpData.email || "";
+      const displayName =
+        idpData.displayName ||
+        idpData.fullName ||
+        (email ? email.split("@")[0] : "Walletto User");
+
+      // 4. Persist authenticated Firebase session into local SQLite (works 100% offline thereafter)
+      const saved = await invoke("save_google_auth_session", {
+        payload: {
+          uid: idpData.localId,
+          displayName,
+          email,
+          photoUrl: idpData.photoUrl || "",
+          idToken: idpData.idToken,
+          refreshToken: idpData.refreshToken || "",
+          createdAtMillis: Date.now()
+        }
+      });
+
       state.ui.authBusy = false;
       localStorage.setItem("walletto_desktop_welcome_done", "1");
       setWelcomeAuthError("");
       await refreshWorkspace();
-      toast(`Welcome, ${res.displayName || res.email}! Syncing your Android & Desktop data...`);
+      toast(`Welcome, ${saved.displayName || saved.email}! Syncing your Android & Desktop data...`);
       await runCloudSync(false);
     } catch (err) {
       state.ui.authBusy = false;
       applyGlobalThemeAndLocale();
       render();
-      const msg = `Google Sign-In failed: ${err}`;
+      const rawMsg = String(err?.message || err);
+      const msg = rawMsg.toLowerCase().includes("cancelled") ? rawMsg : `Google Sign-In failed: ${rawMsg}`;
       setWelcomeAuthError(msg);
       toast(msg, true);
     }

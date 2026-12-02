@@ -3,7 +3,7 @@
 mod auth;
 mod db;
 
-use auth::{run_google_sign_in_loopback, GoogleAuthResult};
+use auth::{open_google_auth_window_flow, GoogleAuthResult};
 use db::{
     apply_remote_sync_bundle, get_unsynced_records_json, init_database, load_full_workspace_json,
     mark_synced, migrate_guest_to_user, new_sync_id, now_millis, sync_status_for, RemoteSyncBundle,
@@ -25,36 +25,40 @@ fn load_full_workspace(user_id: Option<String>, state: State<DbState>) -> Result
 // --- AUTH & PROFILE COMMANDS ---
 
 #[tauri::command]
-async fn start_google_sign_in(
-    api_key: String,
-    auth_domain: String,
-    project_id: String,
+async fn open_google_auth_window(
+    app: tauri::AppHandle,
+    auth_uri: String,
+    expected_host: String,
+) -> Result<String, String> {
+    open_google_auth_window_flow(app, auth_uri, expected_host).await
+}
+
+#[tauri::command]
+fn save_google_auth_session(
+    payload: GoogleAuthResult,
     state: State<'_, DbState>,
 ) -> Result<GoogleAuthResult, String> {
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        run_google_sign_in_loopback(api_key, auth_domain, project_id)
-    })
-    .await
-    .map_err(|e| format!("Sign-in task failed: {}", e))??;
-
+    if payload.uid.trim().is_empty() {
+        return Err("Invalid Google account UID.".to_string());
+    }
     let conn = state.0.lock().map_err(|e| e.to_string())?;
     let now = now_millis();
     conn.execute(
         "UPDATE auth_sessions SET user_id=?1, is_google_signed_in=1, display_name=?2, email=?3, photo_url=?4, id_token=?5, refresh_token=?6, token_updated_at=?7, account_created_at=?8 WHERE id=1",
         params![
-            result.uid,
-            result.display_name,
-            result.email,
-            result.photo_url,
-            result.id_token,
-            result.refresh_token,
+            payload.uid,
+            payload.display_name,
+            payload.email,
+            payload.photo_url,
+            payload.id_token,
+            payload.refresh_token,
             now,
-            result.created_at_millis
+            payload.created_at_millis
         ],
     )
     .map_err(|e| e.to_string())?;
-    let _ = db::ensure_default_seed(&conn, &result.uid);
-    Ok(result)
+    let _ = db::ensure_default_seed(&conn, &payload.uid);
+    Ok(payload)
 }
 
 #[tauri::command]
@@ -1096,7 +1100,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             load_full_workspace,
-            start_google_sign_in,
+            open_google_auth_window,
+            save_google_auth_session,
             update_auth_tokens,
             update_last_sync,
             update_user_display_name,

@@ -282,6 +282,22 @@ fun ProfileAndSettingsScreen(
                 if (authStatusError != null) {
                     Spacer(Modifier.height(8.dp))
                     Text(authStatusError!!, style = MaterialTheme.typography.bodySmall, color = WallettoColors.NegativeRed)
+                    TextButton(
+                        onClick = {
+                            val act = context.findProfileActivity() ?: return@TextButton
+                            authStatusError = null
+                            scope.launch {
+                                when (val res = AuthManager.signInWithGoogleProvider(act)) {
+                                    is GoogleSignInOutcome.Success -> onGoogleSignInSuccess(res.user)
+                                    GoogleSignInOutcome.Cancelled -> authStatusError = "Google Sign-In cancelled."
+                                    is GoogleSignInOutcome.Error -> authStatusError = res.message
+                                }
+                            }
+                        },
+                        modifier = Modifier.testTag("profile_google_browser_sign_in_btn")
+                    ) {
+                        Text("Try Sign in with Google via Browser", color = WallettoColors.PrimaryGreenBright)
+                    }
                 }
 
                 Spacer(Modifier.height(12.dp))

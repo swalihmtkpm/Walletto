@@ -156,12 +156,44 @@ fun AuthWelcomeScreen(
                     color = WallettoColors.NegativeRed.copy(alpha = 0.14f),
                     border = BorderStroke(1.dp, WallettoColors.NegativeRed.copy(alpha = 0.5f))
                 ) {
-                    Text(
-                        text = errorMessage!!,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFFFB4AB),
-                        modifier = Modifier.padding(12.dp)
-                    )
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = errorMessage!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFFFB4AB)
+                        )
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                val activity = context.findActivity() ?: return@TextButton
+                                isSigningIn = true
+                                errorMessage = null
+                                scope.launch {
+                                    when (val outcome = AuthManager.signInWithGoogleProvider(activity)) {
+                                        is GoogleSignInOutcome.Success -> {
+                                            isSigningIn = false
+                                            onGoogleSignInSuccess(outcome.user)
+                                        }
+                                        GoogleSignInOutcome.Cancelled -> {
+                                            isSigningIn = false
+                                            errorMessage = "Google Sign-In was cancelled. You can retry or continue as Guest."
+                                        }
+                                        is GoogleSignInOutcome.Error -> {
+                                            isSigningIn = false
+                                            errorMessage = outcome.message
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !isSigningIn,
+                            modifier = Modifier.testTag("sign_in_google_browser_btn")
+                        ) {
+                            Text(
+                                text = "Try Sign in with Google via Browser",
+                                color = WallettoColors.PrimaryGreenBright,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                 }
             }
 
