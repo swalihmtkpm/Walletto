@@ -80,12 +80,14 @@ window.WallettoSync = (() => {
         custom = null;
       }
     }
+    const bundledDb = bundled?.databaseId && bundled.databaseId !== "(default)" ? bundled.databaseId : "";
+    const customDb = custom?.databaseId && custom.databaseId !== "(default)" ? custom.databaseId : "";
     const merged = {
-      projectId: custom?.projectId || bundled?.projectId || "",
-      apiKey: custom?.apiKey || bundled?.apiKey || "",
-      authDomain: custom?.authDomain || bundled?.authDomain || "",
-      databaseId: custom?.databaseId || bundled?.databaseId || "(default)",
-      appId: custom?.appId || bundled?.appId || ""
+      projectId: bundled?.projectId || custom?.projectId || "",
+      apiKey: bundled?.apiKey || custom?.apiKey || "",
+      authDomain: bundled?.authDomain || custom?.authDomain || "",
+      databaseId: bundledDb || customDb || bundled?.databaseId || custom?.databaseId || "(default)",
+      appId: bundled?.appId || custom?.appId || ""
     };
     if (!merged.authDomain && merged.projectId) {
       merged.authDomain = `${merged.projectId}.firebaseapp.com`;
@@ -93,12 +95,12 @@ window.WallettoSync = (() => {
     return merged;
   }
 
-  async function refreshIdTokenIfNeeded(session, config, persistTokens) {
+  async function refreshIdTokenIfNeeded(session, config, persistTokens, forceRefresh = false) {
     if (!session || !session.isGoogleSignedIn) {
       throw new Error("Sign in with Google first to sync with the cloud.");
     }
     const ageMs = Date.now() - (Number(session.tokenUpdatedAt) || 0);
-    if (session.idToken && ageMs < 45 * 60 * 1000) {
+    if (!forceRefresh && session.idToken && ageMs < 45 * 60 * 1000) {
       return session.idToken;
     }
     if (!session.refreshToken) {
@@ -402,34 +404,49 @@ window.WallettoSync = (() => {
     return `https://firestore.googleapis.com/v1/${dbBasePath(config)}`;
   }
 
+  function apiKeyQs(config) {
+    return config?.apiKey ? `?key=${encodeURIComponent(config.apiKey)}` : "";
+  }
+
   async function listCollectionDocs(config, idToken, uid, collection) {
+    // Use structured runQuery (the exact RPC used by Firebase Android & Web SDKs),
+    // which avoids ListDocuments permission quirks on named/Enterprise Firestore databases.
+    const url = `${restBaseUrl(config)}/documents/users/${encodeURIComponent(uid)}:runQuery${apiKeyQs(config)}`;
+    const resp = await fetch(url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: collection }]
+        }
+      })
+    });
+    if (resp.status === 404) return [];
+    if (!resp.ok) {
+      const txt = await resp.text();
+      const err = new Error(`Pull ${collection} failed (${resp.status}) [db=${config.databaseId}]: ${txt.slice(0, 160)}`);
+      err.httpStatus = resp.status;
+      throw err;
+    }
+    const rows = await resp.json();
     const docs = [];
-    let pageToken = "";
-    do {
-      const qs = new URLSearchParams({ pageSize: "300" });
-      if (pageToken) qs.set("pageToken", pageToken);
-      const url = `${restBaseUrl(config)}/documents/users/${encodeURIComponent(uid)}/${collection}?${qs}`;
-      const resp = await fetch(url, {
-        headers: { Authorization: `Bearer ${idToken}` }
-      });
-      if (resp.status === 404) break;
-      if (!resp.ok) {
-        const txt = await resp.text();
-        throw new Error(`Pull ${collection} failed (${resp.status}): ${txt.slice(0, 140)}`);
+    if (Array.isArray(rows)) {
+      for (const entry of rows) {
+        if (entry && entry.document) {
+          docs.push(decodeDocument(entry.document));
+        }
       }
-      const data = await resp.json();
-      for (const d of data.documents || []) {
-        docs.push(decodeDocument(d));
-      }
-      pageToken = data.nextPageToken || "";
-    } while (pageToken);
+    }
     return docs;
   }
 
   async function syncUserProfileDoc(config, idToken, session, currencyCode) {
     const uid = session.userId;
     const docPath = `${dbBasePath(config)}/documents/users/${encodeURIComponent(uid)}`;
-    const getResp = await fetch(`https://firestore.googleapis.com/v1/${docPath}`, {
+    const getResp = await fetch(`https://firestore.googleapis.com/v1/${docPath}${apiKeyQs(config)}`, {
       headers: { Authorization: `Bearer ${idToken}` }
     });
     const exists = getResp.ok;
@@ -457,7 +474,7 @@ window.WallettoSync = (() => {
       write.updateMask = { fieldPaths: Object.keys(fieldsObj) };
     }
 
-    const commitResp = await fetch(`${restBaseUrl(config)}/documents:commit`, {
+    const commitResp = await fetch(`${restBaseUrl(config)}/documents:commit${apiKeyQs(config)}`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${idToken}`,
@@ -475,7 +492,7 @@ window.WallettoSync = (() => {
     // Firestore commit supports up to 500 writes per request; chunk by 80 for reliability
     for (let i = 0; i < writes.length; i += 80) {
       const chunk = writes.slice(i, i + 80);
-      const resp = await fetch(`${restBaseUrl(config)}/documents:commit`, {
+      const resp = await fetch(`${restBaseUrl(config)}/documents:commit${apiKeyQs(config)}`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${idToken}`,
@@ -515,7 +532,7 @@ window.WallettoSync = (() => {
     }
 
     onProgress?.("Refreshing Google session...");
-    const idToken = await refreshIdTokenIfNeeded(session, config, persistTokens);
+    let idToken = await refreshIdTokenIfNeeded(session, config, persistTokens, false);
 
     onProgress?.("Syncing profile...");
     await syncUserProfileDoc(config, idToken, session, settings?.currencyCode || "INR");
@@ -524,11 +541,24 @@ window.WallettoSync = (() => {
     const remoteBundle = {};
     const existingSyncIdsByCol = {};
     let totalPulledDocs = 0;
+    let retriedAuth = false;
 
     for (let i = 0; i < COLLECTIONS.length; i++) {
       const col = COLLECTIONS[i];
       onProgress?.(`Pulling ${col.replace(/_/g, " ")} (${i + 1}/${COLLECTIONS.length})...`);
-      const docs = await listCollectionDocs(config, idToken, uid, col);
+      let docs;
+      try {
+        docs = await listCollectionDocs(config, idToken, uid, col);
+      } catch (err) {
+        if (!retriedAuth && (err?.httpStatus === 401 || err?.httpStatus === 403) && session.refreshToken) {
+          retriedAuth = true;
+          onProgress?.("Refreshing Firebase token...");
+          idToken = await refreshIdTokenIfNeeded(session, config, persistTokens, true);
+          docs = await listCollectionDocs(config, idToken, uid, col);
+        } else {
+          throw err;
+        }
+      }
       remoteBundle[COLLECTION_TO_BUNDLE_KEY[col]] = docs;
       existingSyncIdsByCol[col] = new Set(docs.map((d) => d.syncId));
       totalPulledDocs += docs.length;

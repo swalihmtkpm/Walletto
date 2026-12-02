@@ -86,14 +86,8 @@ class CloudSyncEngine(
     private val firestoreOrNull: FirebaseFirestore? by lazy {
         if (!com.walletto.mt.core.auth.AuthManager.ensureFirebaseInitialized(appContext)) return@lazy null
         runCatching {
-            val resId = appContext.resources.getIdentifier(
-                "firestore_database_id",
-                "string",
-                appContext.packageName
-            )
-            val dbId = if (resId != 0) appContext.getString(resId) else ""
-            if (dbId.isNotBlank()) FirebaseFirestore.getInstance(dbId)
-            else FirebaseFirestore.getInstance()
+            val dbId = appContext.getString(com.example.R.string.firestore_database_id)
+            FirebaseFirestore.getInstance(dbId)
         }.getOrNull()
     }
 
