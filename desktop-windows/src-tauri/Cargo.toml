@@ -1,6 +1,6 @@
 [package]
 name = "walletto-mt-desktop"
-version = "2.1.0"
+version = "2.2.0"
 description = "Walletto MT - YOUR MONEY. YOUR CONTROL. (Windows Desktop Edition)"
 authors = ["Walletto"]
 edition = "2021"

@@ -1,6 +1,6 @@
 {
   "name": "walletto-mt-desktop",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "description": "Wallettoᵐᵗ Windows Desktop Companion (Tauri v2 + SQLite + Google Sign-In + Bidirectional Firestore Sync)",
   "scripts": {

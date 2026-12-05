@@ -95,17 +95,45 @@ window.WallettoSync = (() => {
     return merged;
   }
 
+  function decodeJwtPayload(token) {
+    try {
+      if (!token || typeof token !== "string") return null;
+      const parts = token.split(".");
+      if (parts.length < 2) return null;
+      let b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+      while (b64.length % 4 !== 0) b64 += "=";
+      const jsonStr = atob(b64);
+      return JSON.parse(jsonStr);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function isJwtExpiredOrNearExpiry(payload) {
+    if (!payload || typeof payload.exp !== "number") return true;
+    return payload.exp * 1000 <= Date.now() + 120 * 1000;
+  }
+
   async function refreshIdTokenIfNeeded(session, config, persistTokens, forceRefresh = false) {
     if (!session || !session.isGoogleSignedIn) {
       throw new Error("Sign in with Google first to sync with the cloud.");
     }
-    const ageMs = Date.now() - (Number(session.tokenUpdatedAt) || 0);
-    if (!forceRefresh && session.idToken && ageMs < 45 * 60 * 1000) {
+    const existingPayload = decodeJwtPayload(session.idToken);
+    const tokenStillFresh =
+      !forceRefresh &&
+      Boolean(session.idToken) &&
+      existingPayload &&
+      !isJwtExpiredOrNearExpiry(existingPayload) &&
+      (!existingPayload.aud || existingPayload.aud === config.projectId);
+
+    if (tokenStillFresh) {
       return session.idToken;
     }
     if (!session.refreshToken) {
-      if (session.idToken) return session.idToken;
-      throw new Error("Session token expired. Please sign in with Google again.");
+      if (session.idToken && existingPayload && !isJwtExpiredOrNearExpiry(existingPayload)) {
+        return session.idToken;
+      }
+      throw new Error("Session token expired. Please Sign Out and Sign in with Google again.");
     }
     const url = `https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(config.apiKey)}`;
     const body = new URLSearchParams({
@@ -119,11 +147,14 @@ window.WallettoSync = (() => {
     });
     if (!resp.ok) {
       const errText = await resp.text();
-      throw new Error(`Token refresh failed (${resp.status}): ${errText.slice(0, 140)}`);
+      throw new Error(`Token refresh failed (${resp.status}). Please Sign Out and Sign in with Google again. ${errText.slice(0, 120)}`);
     }
     const data = await resp.json();
     const newIdToken = data.id_token;
     const newRefresh = data.refresh_token || session.refreshToken;
+    session.idToken = newIdToken;
+    session.refreshToken = newRefresh;
+    session.tokenUpdatedAt = Date.now();
     if (persistTokens) {
       await persistTokens(newIdToken, newRefresh);
     }
@@ -408,11 +439,35 @@ window.WallettoSync = (() => {
     return config?.apiKey ? `?key=${encodeURIComponent(config.apiKey)}` : "";
   }
 
+  function formatAuthDiagnostics(config, idToken, uid) {
+    const payload = decodeJwtPayload(idToken);
+    const tokenUid = payload?.user_id || payload?.sub || "";
+    const tokenAud = payload?.aud || "";
+    const uidMatch = Boolean(tokenUid && tokenUid === uid);
+    const audMatch = Boolean(tokenAud && tokenAud === config.projectId);
+    return `project=${config.projectId}, db=${config.databaseId}, uidMatch=${uidMatch}, audMatch=${audMatch}`;
+  }
+
+  function assertTokenMatchesConfig(idToken, config, uid) {
+    const payload = decodeJwtPayload(idToken);
+    if (!payload) return;
+    if (payload.aud && config.projectId && payload.aud !== config.projectId) {
+      throw new Error(
+        `Saved Google session belongs to project "${payload.aud}" instead of "${config.projectId}". Click Sign Out and Sign in with Google again.`
+      );
+    }
+    const tokenUid = payload.user_id || payload.sub || "";
+    if (tokenUid && tokenUid !== uid) {
+      throw new Error(
+        "Saved Google session user ID does not match the active account. Click Sign Out and Sign in with Google again."
+      );
+    }
+  }
+
   async function listCollectionDocs(config, idToken, uid, collection) {
-    // Use structured runQuery (the exact RPC used by Firebase Android & Web SDKs),
-    // which avoids ListDocuments permission quirks on named/Enterprise Firestore databases.
-    const url = `${restBaseUrl(config)}/documents/users/${encodeURIComponent(uid)}:runQuery${apiKeyQs(config)}`;
-    const resp = await fetch(url, {
+    // Primary: structured runQuery (same RPC used by Firebase Android & Web SDKs)
+    const runQueryUrl = `${restBaseUrl(config)}/documents/users/${encodeURIComponent(uid)}:runQuery${apiKeyQs(config)}`;
+    const resp = await fetch(runQueryUrl, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${idToken}`,
@@ -425,22 +480,40 @@ window.WallettoSync = (() => {
       })
     });
     if (resp.status === 404) return [];
-    if (!resp.ok) {
-      const txt = await resp.text();
-      const err = new Error(`Pull ${collection} failed (${resp.status}) [db=${config.databaseId}]: ${txt.slice(0, 160)}`);
-      err.httpStatus = resp.status;
-      throw err;
-    }
-    const rows = await resp.json();
-    const docs = [];
-    if (Array.isArray(rows)) {
-      for (const entry of rows) {
-        if (entry && entry.document) {
-          docs.push(decodeDocument(entry.document));
+    if (resp.ok) {
+      const rows = await resp.json();
+      const docs = [];
+      if (Array.isArray(rows)) {
+        for (const entry of rows) {
+          if (entry && entry.document) {
+            docs.push(decodeDocument(entry.document));
+          }
         }
       }
+      return docs;
     }
-    return docs;
+
+    const runQueryErrText = await resp.text();
+
+    // Fallback: standard paginated REST listDocuments
+    const listSep = config?.apiKey ? `&key=${encodeURIComponent(config.apiKey)}` : "";
+    const listUrl = `${restBaseUrl(config)}/documents/users/${encodeURIComponent(uid)}/${encodeURIComponent(collection)}?pageSize=300${listSep}`;
+    const listResp = await fetch(listUrl, {
+      headers: { Authorization: `Bearer ${idToken}` }
+    });
+    if (listResp.status === 404) return [];
+    if (listResp.ok) {
+      const data = await listResp.json();
+      const docs = Array.isArray(data.documents) ? data.documents.map(decodeDocument) : [];
+      return docs;
+    }
+
+    const diag = formatAuthDiagnostics(config, idToken, uid);
+    const err = new Error(
+      `Pull ${collection} failed (${resp.status}) [${diag}]: ${runQueryErrText.slice(0, 160)}`
+    );
+    err.httpStatus = resp.status;
+    throw err;
   }
 
   async function syncUserProfileDoc(config, idToken, session, currencyCode) {
@@ -449,6 +522,11 @@ window.WallettoSync = (() => {
     const getResp = await fetch(`https://firestore.googleapis.com/v1/${docPath}${apiKeyQs(config)}`, {
       headers: { Authorization: `Bearer ${idToken}` }
     });
+    if (getResp.status === 401 || getResp.status === 403) {
+      const err = new Error(`Profile check failed (${getResp.status})`);
+      err.httpStatus = getResp.status;
+      throw err;
+    }
     const exists = getResp.ok;
     const fieldsObj = {
       displayName: safeStr(session.displayName, "Walletto User", 100),
@@ -502,7 +580,9 @@ window.WallettoSync = (() => {
       });
       if (!resp.ok) {
         const txt = await resp.text();
-        throw new Error(`Cloud upload failed (${resp.status}): ${txt.slice(0, 180)}`);
+        const err = new Error(`Cloud upload failed (${resp.status}): ${txt.slice(0, 180)}`);
+        err.httpStatus = resp.status;
+        throw err;
       }
     }
   }
@@ -533,15 +613,28 @@ window.WallettoSync = (() => {
 
     onProgress?.("Refreshing Google session...");
     let idToken = await refreshIdTokenIfNeeded(session, config, persistTokens, false);
+    assertTokenMatchesConfig(idToken, config, uid);
 
+    let retriedAuth = false;
     onProgress?.("Syncing profile...");
-    await syncUserProfileDoc(config, idToken, session, settings?.currencyCode || "INR");
+    try {
+      await syncUserProfileDoc(config, idToken, session, settings?.currencyCode || "INR");
+    } catch (err) {
+      if (!retriedAuth && (err?.httpStatus === 401 || err?.httpStatus === 403) && session.refreshToken) {
+        retriedAuth = true;
+        onProgress?.("Refreshing Firebase token...");
+        idToken = await refreshIdTokenIfNeeded(session, config, persistTokens, true);
+        assertTokenMatchesConfig(idToken, config, uid);
+        await syncUserProfileDoc(config, idToken, session, settings?.currencyCode || "INR").catch((e) => {
+          console.warn("Profile sync retry warning:", e?.message || e);
+        });
+      }
+    }
 
     // 1. Pull remote docs across all 16 collections (also tells us which syncIds exist remotely!)
     const remoteBundle = {};
     const existingSyncIdsByCol = {};
     let totalPulledDocs = 0;
-    let retriedAuth = false;
 
     for (let i = 0; i < COLLECTIONS.length; i++) {
       const col = COLLECTIONS[i];
@@ -554,6 +647,7 @@ window.WallettoSync = (() => {
           retriedAuth = true;
           onProgress?.("Refreshing Firebase token...");
           idToken = await refreshIdTokenIfNeeded(session, config, persistTokens, true);
+          assertTokenMatchesConfig(idToken, config, uid);
           docs = await listCollectionDocs(config, idToken, uid, col);
         } else {
           throw err;
@@ -613,7 +707,19 @@ window.WallettoSync = (() => {
       }
 
       if (writes.length) {
-        await commitBatchWrites(config, idToken, writes);
+        try {
+          await commitBatchWrites(config, idToken, writes);
+        } catch (err) {
+          if (!retriedAuth && (err?.httpStatus === 401 || err?.httpStatus === 403) && session.refreshToken) {
+            retriedAuth = true;
+            onProgress?.("Refreshing Firebase token...");
+            idToken = await refreshIdTokenIfNeeded(session, config, persistTokens, true);
+            assertTokenMatchesConfig(idToken, config, uid);
+            await commitBatchWrites(config, idToken, writes);
+          } else {
+            throw err;
+          }
+        }
         await markSynced(col, syncedIds);
         uploadedCount += syncedIds.length;
       }
