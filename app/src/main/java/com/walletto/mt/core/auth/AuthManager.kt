@@ -53,6 +53,10 @@ sealed interface GoogleSignInOutcome {
 object AuthManager {
     private const val TAG = "Auth"
 
+    @Volatile
+    var isAuthInProgress: Boolean = false
+        private set
+
     /**
      * Ensures FirebaseApp is initialized from generated google-services.json resources,
      * even on OEM ROMs where ContentProvider init may be deferred.
@@ -66,20 +70,12 @@ object AuthManager {
     }
 
     /**
-     * Resolves default_web_client_id generated from app/google-services.json.
+     * Resolves default_web_client_id generated from app/google-services.json via R.string.
      */
     private fun resolveDefaultWebClientId(context: Context): String? {
-        val resId = context.resources.getIdentifier(
-            "default_web_client_id",
-            "string",
-            context.packageName
-        ).takeIf { it != 0 } ?: context.resources.getIdentifier(
-            "default_web_client_id",
-            "string",
-            "com.example"
-        )
-        if (resId == 0) return null
-        return runCatching { context.getString(resId) }.getOrNull()?.takeIf { it.isNotBlank() }
+        return runCatching {
+            context.getString(com.example.R.string.default_web_client_id)
+        }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
     fun authStateFlow(auth: FirebaseAuth = Firebase.auth): Flow<FirebaseUser?> = callbackFlow {
@@ -154,12 +150,15 @@ object AuthManager {
                 "Google Sign-In is not linked in this build yet. Add the GOOGLE_SERVICES_JSON secret in GitHub Settings -> Secrets -> Actions and rebuild."
             )
         }
+        isAuthInProgress = true
         return try {
             val auth = Firebase.auth
-            val pending = auth.pendingAuthResult
-            val authResult = if (pending != null) {
-                pending.await()
-            } else {
+            // Safely consume any pending result; if a prior attempt was cancelled/failed,
+            // ignore that stale error and start a fresh Google OAuth sign-in flow.
+            val pendingResult = auth.pendingAuthResult?.let { pendingTask ->
+                runCatching { pendingTask.await() }.getOrNull()
+            }
+            val authResult = pendingResult ?: run {
                 val provider = OAuthProvider.newBuilder("google.com")
                     .setScopes(listOf("email", "profile"))
                     .addCustomParameter("prompt", "select_account")
@@ -182,6 +181,8 @@ object AuthManager {
             } else {
                 GoogleSignInOutcome.Error(msg.ifBlank { "Google Sign-In failed. Check your internet connection and retry." })
             }
+        } finally {
+            isAuthInProgress = false
         }
     }
 
@@ -190,16 +191,20 @@ object AuthManager {
         val isPlayServicesFailure = raw.contains("reauth") ||
             raw.contains("28436") ||
             raw.contains("[16]") ||
+            raw.contains("16:") ||
             raw.contains("blocked") ||
             raw.contains("developer") ||
             raw.contains("configuration") ||
+            raw.contains("signature") ||
             raw.contains("cannot find") ||
             raw.contains("no credential") ||
+            raw.contains("unavailable") ||
+            raw.contains("timeout") ||
             raw.contains("failed") ||
             raw.contains("error")
-        // An immediate (<1200ms) cancellation from CredentialManager indicates Play Services
-        // auto-dismissed the sheet (e.g., emulator without Google account, SHA-1 mismatch, or cooldown).
-        return isPlayServicesFailure || elapsedMs < 1200L
+        // Fast (<2500ms) cancellation or Play Services rejection indicates Credential Manager
+        // auto-dismissed (e.g., SHA-1 mismatch on custom release APK, emulator without account, or cooldown).
+        return isPlayServicesFailure || elapsedMs < 2500L
     }
 
     /**
@@ -225,6 +230,7 @@ object AuthManager {
 
         val credentialManager = CredentialManager.create(activity)
         val startedAt = System.currentTimeMillis()
+        isAuthInProgress = true
         return try {
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
@@ -243,7 +249,7 @@ object AuthManager {
             }
         } catch (e: GetCredentialCancellationException) {
             val elapsedMs = System.currentTimeMillis() - startedAt
-            Log.w(TAG, "Google Sign-In flow cancelled or dismissed (${elapsedMs}ms): ${e.message}", e)
+            Log.w(TAG, "Google Sign-In flow cancelled or dismissed (${elapsedMs}ms): ${e.errorMessage ?: e.message}", e)
             if (shouldFallbackToGoogleBrowser(e, elapsedMs)) {
                 Log.w(TAG, "Falling back to Firebase Google OAuth provider after CredentialManager auto-cancel.")
                 signInWithGoogleProvider(activity)
@@ -261,6 +267,8 @@ object AuthManager {
         } catch (e: Exception) {
             Log.e(TAG, "Google Sign-In failed", e)
             GoogleSignInOutcome.Error(e.localizedMessage ?: "Google Sign-In failed. Check internet connection.")
+        } finally {
+            isAuthInProgress = false
         }
     }
 

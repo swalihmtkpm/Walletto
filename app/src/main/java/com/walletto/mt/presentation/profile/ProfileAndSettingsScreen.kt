@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.WorkOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -152,6 +153,7 @@ fun ProfileAndSettingsScreen(
     var showBackupPassphraseDialog by remember { mutableStateOf(false) }
     var showRestorePassphraseDialog by remember { mutableStateOf(false) }
     var authStatusError by remember { mutableStateOf<String?>(null) }
+    var isSigningIn by remember { mutableStateOf(false) }
 
     var selectedExportFormat by remember { mutableStateOf(ExportFormat.PDF) }
     var selectedReportType by remember { mutableStateOf(ReportType.COMPLETE_STATEMENT) }
@@ -282,22 +284,6 @@ fun ProfileAndSettingsScreen(
                 if (authStatusError != null) {
                     Spacer(Modifier.height(8.dp))
                     Text(authStatusError!!, style = MaterialTheme.typography.bodySmall, color = WallettoColors.NegativeRed)
-                    TextButton(
-                        onClick = {
-                            val act = context.findProfileActivity() ?: return@TextButton
-                            authStatusError = null
-                            scope.launch {
-                                when (val res = AuthManager.signInWithGoogleProvider(act)) {
-                                    is GoogleSignInOutcome.Success -> onGoogleSignInSuccess(res.user)
-                                    GoogleSignInOutcome.Cancelled -> authStatusError = "Google Sign-In cancelled."
-                                    is GoogleSignInOutcome.Error -> authStatusError = res.message
-                                }
-                            }
-                        },
-                        modifier = Modifier.testTag("profile_google_browser_sign_in_btn")
-                    ) {
-                        Text("Try Sign in with Google via Browser", color = WallettoColors.PrimaryGreenBright)
-                    }
                 }
 
                 Spacer(Modifier.height(12.dp))
@@ -318,23 +304,76 @@ fun ProfileAndSettingsScreen(
                 } else {
                     Button(
                         onClick = {
+                            if (isSigningIn) return@Button
                             val act = context.findProfileActivity() ?: return@Button
+                            isSigningIn = true
                             authStatusError = null
                             scope.launch {
                                 when (val res = AuthManager.signInInteractive(act)) {
-                                    is GoogleSignInOutcome.Success -> onGoogleSignInSuccess(res.user)
-                                    GoogleSignInOutcome.Cancelled -> authStatusError = "Google Sign-In cancelled."
-                                    is GoogleSignInOutcome.Error -> authStatusError = res.message
+                                    is GoogleSignInOutcome.Success -> {
+                                        isSigningIn = false
+                                        onGoogleSignInSuccess(res.user)
+                                    }
+                                    GoogleSignInOutcome.Cancelled -> {
+                                        isSigningIn = false
+                                        authStatusError = "Google Sign-In was cancelled. Try \"Sign in with Google via Browser\" below."
+                                    }
+                                    is GoogleSignInOutcome.Error -> {
+                                        isSigningIn = false
+                                        authStatusError = res.message
+                                    }
                                 }
                             }
                         },
+                        enabled = !isSigningIn,
                         colors = ButtonDefaults.buttonColors(containerColor = WallettoColors.PrimaryGreen),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth().testTag("profile_google_sign_in_btn")
                     ) {
-                        Icon(Icons.Filled.VerifiedUser, contentDescription = s.signInWithGoogle, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(s.signInGoogleForSync)
+                        if (isSigningIn) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(s.signingInWithGoogle)
+                        } else {
+                            Icon(Icons.Filled.VerifiedUser, contentDescription = s.signInWithGoogle, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(s.signInGoogleForSync)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            if (isSigningIn) return@OutlinedButton
+                            val act = context.findProfileActivity() ?: return@OutlinedButton
+                            isSigningIn = true
+                            authStatusError = null
+                            scope.launch {
+                                when (val res = AuthManager.signInWithGoogleProvider(act)) {
+                                    is GoogleSignInOutcome.Success -> {
+                                        isSigningIn = false
+                                        onGoogleSignInSuccess(res.user)
+                                    }
+                                    GoogleSignInOutcome.Cancelled -> {
+                                        isSigningIn = false
+                                        authStatusError = "Google Sign-In cancelled."
+                                    }
+                                    is GoogleSignInOutcome.Error -> {
+                                        isSigningIn = false
+                                        authStatusError = res.message
+                                    }
+                                }
+                            }
+                        },
+                        enabled = !isSigningIn,
+                        border = BorderStroke(1.dp, WallettoColors.PrimaryGreen.copy(alpha = 0.55f)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("profile_google_browser_sign_in_btn")
+                    ) {
+                        Text("Sign in with Google via Browser", color = WallettoColors.PrimaryGreenBright)
                     }
                 }
             }

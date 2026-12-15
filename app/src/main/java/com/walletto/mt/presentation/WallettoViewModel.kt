@@ -392,6 +392,7 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun lockAppIfNeeded() {
+        if (AuthManager.isAuthInProgress) return
         val prefs = uiState.value.preferences
         if (prefs.pinEnabled && prefs.autoLockEnabled) {
             _isUnlocked.value = false

@@ -156,44 +156,12 @@ fun AuthWelcomeScreen(
                     color = WallettoColors.NegativeRed.copy(alpha = 0.14f),
                     border = BorderStroke(1.dp, WallettoColors.NegativeRed.copy(alpha = 0.5f))
                 ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = errorMessage!!,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFFFB4AB)
-                        )
-                        androidx.compose.material3.TextButton(
-                            onClick = {
-                                val activity = context.findActivity() ?: return@TextButton
-                                isSigningIn = true
-                                errorMessage = null
-                                scope.launch {
-                                    when (val outcome = AuthManager.signInWithGoogleProvider(activity)) {
-                                        is GoogleSignInOutcome.Success -> {
-                                            isSigningIn = false
-                                            onGoogleSignInSuccess(outcome.user)
-                                        }
-                                        GoogleSignInOutcome.Cancelled -> {
-                                            isSigningIn = false
-                                            errorMessage = "Google Sign-In was cancelled. You can retry or continue as Guest."
-                                        }
-                                        is GoogleSignInOutcome.Error -> {
-                                            isSigningIn = false
-                                            errorMessage = outcome.message
-                                        }
-                                    }
-                                }
-                            },
-                            enabled = !isSigningIn,
-                            modifier = Modifier.testTag("sign_in_google_browser_btn")
-                        ) {
-                            Text(
-                                text = "Try Sign in with Google via Browser",
-                                color = WallettoColors.PrimaryGreenBright,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
+                    Text(
+                        text = errorMessage!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFFFB4AB),
+                        modifier = Modifier.padding(12.dp)
+                    )
                 }
             }
 
@@ -214,7 +182,7 @@ fun AuthWelcomeScreen(
                             }
                             GoogleSignInOutcome.Cancelled -> {
                                 isSigningIn = false
-                                errorMessage = "Google Sign-In was cancelled. You can retry or continue as Guest."
+                                errorMessage = "Google Sign-In was cancelled. Tap \"Sign in with Google via Browser\" below if your device has no Google account signed in."
                             }
                             is GoogleSignInOutcome.Error -> {
                                 isSigningIn = false
@@ -247,6 +215,47 @@ fun AuthWelcomeScreen(
                     Spacer(Modifier.width(10.dp))
                     Text(s.signInWithGoogle, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    val activity = context.findActivity()
+                    if (activity == null) {
+                        errorMessage = "Unable to launch Google Sign-In from this context."
+                        return@OutlinedButton
+                    }
+                    isSigningIn = true
+                    errorMessage = null
+                    scope.launch {
+                        when (val outcome = AuthManager.signInWithGoogleProvider(activity)) {
+                            is GoogleSignInOutcome.Success -> {
+                                isSigningIn = false
+                                onGoogleSignInSuccess(outcome.user)
+                            }
+                            GoogleSignInOutcome.Cancelled -> {
+                                isSigningIn = false
+                                errorMessage = "Google Sign-In was cancelled. You can retry or continue as Guest."
+                            }
+                            is GoogleSignInOutcome.Error -> {
+                                isSigningIn = false
+                                errorMessage = outcome.message
+                            }
+                        }
+                    }
+                },
+                enabled = !isSigningIn,
+                border = BorderStroke(1.dp, WallettoColors.PrimaryGreen.copy(alpha = 0.6f)),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("sign_in_google_browser_btn")
+            ) {
+                Text(
+                    text = "Sign in with Google via Browser",
+                    color = WallettoColors.PrimaryGreenBright,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
 
             OutlinedButton(
