@@ -86,6 +86,10 @@ jobs:
                 -dname "CN=Android Debug,O=Android,C=US"
             fi
           fi
+          echo "### Android Signing Certificate Fingerprints (register in Firebase Console -> Project Settings -> com.walletto.mt)" >> "$GITHUB_STEP_SUMMARY"
+          DEBUG_FINGERPRINTS=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true)
+          echo "**Debug APK (\`Walletto-mt-debug-apk\`):**" >> "$GITHUB_STEP_SUMMARY"
+          printf '```\n%s\n```\n' "$DEBUG_FINGERPRINTS" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build Debug APK
         run: |
@@ -111,6 +115,9 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           echo "$KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
+          RELEASE_FINGERPRINTS=$(keytool -list -v -keystore my-upload-key.jks -alias upload -storepass "$STORE_PASSWORD" -keypass "$KEY_PASSWORD" | grep -E "SHA1:|SHA256:" || true)
+          echo "**Release APK (\`Walletto-mt-release-apk\`):**" >> "$GITHUB_STEP_SUMMARY"
+          printf '```\n%s\n```\n' "$RELEASE_FINGERPRINTS" >> "$GITHUB_STEP_SUMMARY"
           KEYSTORE_PATH="$PWD/my-upload-key.jks" gradle assembleRelease \
             --no-daemon \
             --max-workers=2 \

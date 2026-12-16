@@ -40,10 +40,19 @@ data class SignedInGoogleUser(
     val createdAtMillis: Long
 )
 
+data class SigningDiagnostics(
+    val packageName: String,
+    val sha1: String,
+    val sha256: String
+)
+
 sealed interface GoogleSignInOutcome {
     data class Success(val user: SignedInGoogleUser) : GoogleSignInOutcome
     data object Cancelled : GoogleSignInOutcome
-    data class Error(val message: String) : GoogleSignInOutcome
+    data class Error(
+        val message: String,
+        val signingDiagnostics: SigningDiagnostics? = null
+    ) : GoogleSignInOutcome
 }
 
 /**
@@ -85,11 +94,11 @@ object AuthManager {
     }
 
     /**
-     * Reads the current APK's signing certificate SHA-1 fingerprint (colon-separated uppercase hex)
-     * strictly for clear diagnostic messaging if Play Services rejects an unregistered release APK.
+     * Reads the current APK's signing certificate SHA-1 and SHA-256 fingerprints
+     * strictly for actionable diagnostics when Firebase rejects an unregistered release/debug key.
      */
     @Suppress("DEPRECATION")
-    private fun getCurrentSigningSha1(context: Context): String? = runCatching {
+    fun getSigningDiagnostics(context: Context): SigningDiagnostics? = runCatching {
         val pm = context.packageManager
         val pkg = context.packageName
         val certBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -106,8 +115,13 @@ object AuthManager {
             info.signatures?.firstOrNull()?.toByteArray()
         } ?: return@runCatching null
 
-        val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
-        digest.joinToString(":") { "%02X".format(it) }
+        val sha1 = MessageDigest.getInstance("SHA-1")
+            .digest(certBytes)
+            .joinToString(":") { "%02X".format(it) }
+        val sha256 = MessageDigest.getInstance("SHA-256")
+            .digest(certBytes)
+            .joinToString(":") { "%02X".format(it) }
+        SigningDiagnostics(packageName = pkg, sha1 = sha1, sha256 = sha256)
     }.getOrNull()
 
     fun authStateFlow(auth: FirebaseAuth = Firebase.auth): Flow<FirebaseUser?> = callbackFlow {
@@ -233,12 +247,10 @@ object AuthManager {
             if (looksCancelled && elapsedMs >= 1500L && priorCredentialManagerError.isNullOrBlank()) {
                 GoogleSignInOutcome.Cancelled
             } else {
-                GoogleSignInOutcome.Error(
-                    buildDiagnosticError(
-                        context = activity,
-                        cmError = priorCredentialManagerError,
-                        browserError = msg.ifBlank { "Browser Google Sign-In could not complete." }
-                    )
+                buildDiagnosticOutcome(
+                    context = activity,
+                    cmError = priorCredentialManagerError,
+                    browserError = msg.ifBlank { "Browser Google Sign-In could not complete." }
                 )
             }
         } finally {
@@ -258,6 +270,8 @@ object AuthManager {
             raw.contains("developer") ||
             raw.contains("configuration") ||
             raw.contains("signature") ||
+            raw.contains("certificate") ||
+            raw.contains("cert") ||
             raw.contains("cannot find") ||
             raw.contains("no credential") ||
             raw.contains("unavailable") ||
@@ -268,19 +282,20 @@ object AuthManager {
 
     private fun shouldRetryOrFallback(e: GetCredentialCancellationException, elapsedMs: Long): Boolean {
         val raw = "${e.errorMessage ?: ""} ${e.message ?: ""}"
-        // Fast (<2500ms) cancellation or Play Services rejection indicates Credential Manager
-        // auto-dismissed (e.g., SHA-1 mismatch on custom release APK, emulator without account, or cooldown).
         return isPlayServicesRejection(raw) || elapsedMs < 2500L
     }
 
-    private fun buildDiagnosticError(
+    private fun buildDiagnosticOutcome(
         context: Context,
         cmError: String?,
         browserError: String?
-    ): String {
+    ): GoogleSignInOutcome.Error {
         val combined = listOfNotNull(cmError, browserError).joinToString(" | ")
         val lower = combined.lowercase()
-        val likelyShaMismatch = lower.contains("10:") ||
+        val likelyShaMismatch = lower.contains("certificate") ||
+            lower.contains("cert_hash") ||
+            lower.contains("package certificate") ||
+            lower.contains("10:") ||
             lower.contains("[10]") ||
             lower.contains("developer") ||
             lower.contains("reauth") ||
@@ -291,15 +306,21 @@ object AuthManager {
             lower.contains("not authorized")
 
         if (likelyShaMismatch) {
-            val sha1 = getCurrentSigningSha1(context)
-            val shaHint = if (!sha1.isNullOrBlank()) " APK SHA-1: $sha1." else ""
-            return "Google Sign-In was rejected by Google Play Services for this APK's signing key.$shaHint Use the Walletto-mt-debug-apk build or add this SHA-1 in Firebase Console -> Project Settings."
+            val diag = getSigningDiagnostics(context)
+            return GoogleSignInOutcome.Error(
+                message = "This installed APK's signing certificate is not registered in Firebase Console (spr-madin-notifications -> Project Settings -> com.walletto.mt). Copy the SHA-1 & SHA-256 below and add them in Firebase Console (or install Walletto-mt-debug-apk).",
+                signingDiagnostics = diag
+            )
         }
-        return when {
+        val msg = when {
             !browserError.isNullOrBlank() && !browserError.contains("canceled", ignoreCase = true) -> browserError
             !cmError.isNullOrBlank() -> "Google Sign-In failed: $cmError"
             else -> "Google Sign-In could not complete. Check your internet connection, ensure Chrome or a default browser is enabled, and retry."
         }
+        return GoogleSignInOutcome.Error(
+            message = msg,
+            signingDiagnostics = getSigningDiagnostics(context)
+        )
     }
 
     private suspend fun exchangeCredentialWithFirebase(
@@ -376,7 +397,8 @@ object AuthManager {
             } catch (e: Exception) {
                 Log.e(TAG, "Stage 1 Firebase/Credential error", e)
                 return GoogleSignInOutcome.Error(
-                    e.localizedMessage ?: "Google Sign-In failed. Check internet connection."
+                    message = e.localizedMessage ?: "Google Sign-In failed. Check internet connection.",
+                    signingDiagnostics = getSigningDiagnostics(activity)
                 )
             }
 
@@ -419,7 +441,8 @@ object AuthManager {
             } catch (e: Exception) {
                 Log.e(TAG, "Stage 2 Firebase/Credential error", e)
                 return GoogleSignInOutcome.Error(
-                    e.localizedMessage ?: "Google Sign-In failed. Check internet connection."
+                    message = e.localizedMessage ?: "Google Sign-In failed. Check internet connection.",
+                    signingDiagnostics = getSigningDiagnostics(activity)
                 )
             }
         } finally {

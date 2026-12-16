@@ -78,8 +78,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -88,6 +90,7 @@ import coil.compose.AsyncImage
 import com.walletto.mt.core.auth.AuthManager
 import com.walletto.mt.core.auth.GoogleSignInOutcome
 import com.walletto.mt.core.auth.SignedInGoogleUser
+import com.walletto.mt.core.auth.SigningDiagnostics
 import com.walletto.mt.core.design.StatusBadge
 import com.walletto.mt.core.design.WallettoCard
 import com.walletto.mt.core.design.WallettoColors
@@ -140,6 +143,7 @@ fun ProfileAndSettingsScreen(
     onNavigateToCalendar: () -> Unit
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val s = LocalAppStrings.current
     val scope = rememberCoroutineScope()
     val prefs = state.preferences
@@ -153,6 +157,8 @@ fun ProfileAndSettingsScreen(
     var showBackupPassphraseDialog by remember { mutableStateOf(false) }
     var showRestorePassphraseDialog by remember { mutableStateOf(false) }
     var authStatusError by remember { mutableStateOf<String?>(null) }
+    var authSigningDiag by remember { mutableStateOf<SigningDiagnostics?>(null) }
+    var copiedShaLabel by remember { mutableStateOf<String?>(null) }
     var isSigningIn by remember { mutableStateOf(false) }
 
     var selectedExportFormat by remember { mutableStateOf(ExportFormat.PDF) }
@@ -284,6 +290,50 @@ fun ProfileAndSettingsScreen(
                 if (authStatusError != null) {
                     Spacer(Modifier.height(8.dp))
                     Text(authStatusError!!, style = MaterialTheme.typography.bodySmall, color = WallettoColors.NegativeRed)
+                    authSigningDiag?.let { diag ->
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Package: ${diag.packageName}\nSHA-1: ${diag.sha1}\nSHA-256: ${diag.sha256}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = WallettoThemeTokens.colors.secondaryText
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(diag.sha1))
+                                    copiedShaLabel = "SHA-1 copied"
+                                },
+                                border = BorderStroke(1.dp, WallettoColors.PrimaryGreen.copy(alpha = 0.6f)),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).testTag("profile_copy_sha1_btn")
+                            ) {
+                                Text("Copy SHA-1", color = WallettoColors.PrimaryGreenBright)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(diag.sha256))
+                                    copiedShaLabel = "SHA-256 copied"
+                                },
+                                border = BorderStroke(1.dp, WallettoColors.PrimaryGreen.copy(alpha = 0.6f)),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).testTag("profile_copy_sha256_btn")
+                            ) {
+                                Text("Copy SHA-256", color = WallettoColors.PrimaryGreenBright)
+                            }
+                        }
+                        if (copiedShaLabel != null) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "$copiedShaLabel — paste in Firebase Console -> Project Settings -> com.walletto.mt -> Add fingerprint.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = WallettoColors.PrimaryGreenBright
+                            )
+                        }
+                    }
                 }
 
                 Spacer(Modifier.height(12.dp))
@@ -308,6 +358,8 @@ fun ProfileAndSettingsScreen(
                             val act = context.findProfileActivity() ?: return@Button
                             isSigningIn = true
                             authStatusError = null
+                            authSigningDiag = null
+                            copiedShaLabel = null
                             scope.launch {
                                 try {
                                     when (val res = AuthManager.signInInteractive(act)) {
@@ -317,6 +369,7 @@ fun ProfileAndSettingsScreen(
                                         }
                                         is GoogleSignInOutcome.Error -> {
                                             authStatusError = res.message
+                                            authSigningDiag = res.signingDiagnostics
                                         }
                                     }
                                 } finally {
@@ -350,6 +403,8 @@ fun ProfileAndSettingsScreen(
                             val act = context.findProfileActivity() ?: return@OutlinedButton
                             isSigningIn = true
                             authStatusError = null
+                            authSigningDiag = null
+                            copiedShaLabel = null
                             scope.launch {
                                 try {
                                     when (val res = AuthManager.signInWithGoogleProvider(act)) {
@@ -359,6 +414,7 @@ fun ProfileAndSettingsScreen(
                                         }
                                         is GoogleSignInOutcome.Error -> {
                                             authStatusError = res.message
+                                            authSigningDiag = res.signingDiagnostics
                                         }
                                     }
                                 } finally {
