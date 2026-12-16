@@ -62,7 +62,7 @@ import com.walletto.mt.core.design.WallettoThemeTokens
 import com.walletto.mt.core.localization.LocalAppStrings
 import kotlinx.coroutines.launch
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
+private tailrec fun Context?.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
@@ -175,19 +175,18 @@ fun AuthWelcomeScreen(
                     isSigningIn = true
                     errorMessage = null
                     scope.launch {
-                        when (val outcome = AuthManager.signInInteractive(activity)) {
-                            is GoogleSignInOutcome.Success -> {
-                                isSigningIn = false
-                                onGoogleSignInSuccess(outcome.user)
+                        try {
+                            when (val outcome = AuthManager.signInInteractive(activity)) {
+                                is GoogleSignInOutcome.Success -> onGoogleSignInSuccess(outcome.user)
+                                GoogleSignInOutcome.Cancelled -> {
+                                    errorMessage = "Google Sign-In was cancelled. Tap \"Sign in with Google via Browser\" below if your device has no Google account signed in."
+                                }
+                                is GoogleSignInOutcome.Error -> {
+                                    errorMessage = outcome.message
+                                }
                             }
-                            GoogleSignInOutcome.Cancelled -> {
-                                isSigningIn = false
-                                errorMessage = "Google Sign-In was cancelled. Tap \"Sign in with Google via Browser\" below if your device has no Google account signed in."
-                            }
-                            is GoogleSignInOutcome.Error -> {
-                                isSigningIn = false
-                                errorMessage = outcome.message
-                            }
+                        } finally {
+                            isSigningIn = false
                         }
                     }
                 },
@@ -227,19 +226,18 @@ fun AuthWelcomeScreen(
                     isSigningIn = true
                     errorMessage = null
                     scope.launch {
-                        when (val outcome = AuthManager.signInWithGoogleProvider(activity)) {
-                            is GoogleSignInOutcome.Success -> {
-                                isSigningIn = false
-                                onGoogleSignInSuccess(outcome.user)
+                        try {
+                            when (val outcome = AuthManager.signInWithGoogleProvider(activity)) {
+                                is GoogleSignInOutcome.Success -> onGoogleSignInSuccess(outcome.user)
+                                GoogleSignInOutcome.Cancelled -> {
+                                    errorMessage = "Google Sign-In was cancelled. You can retry or continue as Guest."
+                                }
+                                is GoogleSignInOutcome.Error -> {
+                                    errorMessage = outcome.message
+                                }
                             }
-                            GoogleSignInOutcome.Cancelled -> {
-                                isSigningIn = false
-                                errorMessage = "Google Sign-In was cancelled. You can retry or continue as Guest."
-                            }
-                            is GoogleSignInOutcome.Error -> {
-                                isSigningIn = false
-                                errorMessage = outcome.message
-                            }
+                        } finally {
+                            isSigningIn = false
                         }
                     }
                 },

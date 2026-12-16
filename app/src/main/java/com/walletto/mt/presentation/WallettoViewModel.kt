@@ -278,6 +278,14 @@ class WallettoViewModel(private val container: AppContainer) : ViewModel() {
 
     // --- AUTHENTICATION & OFFLINE-PERSISTED SESSIONS ---
 
+    fun checkPendingGoogleSignIn() = viewModelScope.launch {
+        val pendingUser = AuthManager.consumePendingGoogleSignIn(container.applicationContext) ?: return@launch
+        val prefs = settings.preferencesFlow.first()
+        if (!prefs.isGoogleSignedIn || prefs.activeUserId != pendingUser.uid) {
+            onGoogleSignInSuccess(pendingUser)
+        }
+    }
+
     fun onGoogleSignInSuccess(user: SignedInGoogleUser) = viewModelScope.launch {
         val previousMode = uiState.value.preferences.authMode
         settings.persistGoogleSession(

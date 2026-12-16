@@ -102,7 +102,7 @@ import com.walletto.mt.data.export.ReportType
 import com.walletto.mt.presentation.WallettoUiState
 import kotlinx.coroutines.launch
 
-private tailrec fun Context.findProfileActivity(): Activity? = when (this) {
+private tailrec fun Context?.findProfileActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findProfileActivity()
     else -> null
@@ -309,19 +309,18 @@ fun ProfileAndSettingsScreen(
                             isSigningIn = true
                             authStatusError = null
                             scope.launch {
-                                when (val res = AuthManager.signInInteractive(act)) {
-                                    is GoogleSignInOutcome.Success -> {
-                                        isSigningIn = false
-                                        onGoogleSignInSuccess(res.user)
+                                try {
+                                    when (val res = AuthManager.signInInteractive(act)) {
+                                        is GoogleSignInOutcome.Success -> onGoogleSignInSuccess(res.user)
+                                        GoogleSignInOutcome.Cancelled -> {
+                                            authStatusError = "Google Sign-In was cancelled. Try \"Sign in with Google via Browser\" below."
+                                        }
+                                        is GoogleSignInOutcome.Error -> {
+                                            authStatusError = res.message
+                                        }
                                     }
-                                    GoogleSignInOutcome.Cancelled -> {
-                                        isSigningIn = false
-                                        authStatusError = "Google Sign-In was cancelled. Try \"Sign in with Google via Browser\" below."
-                                    }
-                                    is GoogleSignInOutcome.Error -> {
-                                        isSigningIn = false
-                                        authStatusError = res.message
-                                    }
+                                } finally {
+                                    isSigningIn = false
                                 }
                             }
                         },
@@ -352,19 +351,18 @@ fun ProfileAndSettingsScreen(
                             isSigningIn = true
                             authStatusError = null
                             scope.launch {
-                                when (val res = AuthManager.signInWithGoogleProvider(act)) {
-                                    is GoogleSignInOutcome.Success -> {
-                                        isSigningIn = false
-                                        onGoogleSignInSuccess(res.user)
+                                try {
+                                    when (val res = AuthManager.signInWithGoogleProvider(act)) {
+                                        is GoogleSignInOutcome.Success -> onGoogleSignInSuccess(res.user)
+                                        GoogleSignInOutcome.Cancelled -> {
+                                            authStatusError = "Google Sign-In cancelled."
+                                        }
+                                        is GoogleSignInOutcome.Error -> {
+                                            authStatusError = res.message
+                                        }
                                     }
-                                    GoogleSignInOutcome.Cancelled -> {
-                                        isSigningIn = false
-                                        authStatusError = "Google Sign-In cancelled."
-                                    }
-                                    is GoogleSignInOutcome.Error -> {
-                                        isSigningIn = false
-                                        authStatusError = res.message
-                                    }
+                                } finally {
+                                    isSigningIn = false
                                 }
                             }
                         },

@@ -23,6 +23,11 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        viewModel.checkPendingGoogleSignIn()
+    }
+
     override fun onStop() {
         super.onStop()
         viewModel.lockAppIfNeeded()
